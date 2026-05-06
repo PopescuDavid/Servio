@@ -1,0 +1,70 @@
+# Supabase project configuration for smart-restaurant-menu (Romania v1).
+# Linked to a remote project via `supabase link --project-ref <ref>`.
+
+project_id = "smart-restaurant-menu"
+
+[api]
+enabled = true
+# IMPORTANT: only `public` and `graphql_public` are exposed via PostgREST.
+# The `app` schema (helper functions, internal logic) MUST stay private.
+schemas = ["public", "graphql_public"]
+# Schemas whose tables/views can be referenced by foreign keys exposed via the API.
+extra_search_path = ["public", "extensions"]
+# Hard cap on rows returned per request — prevents accidental full-table scans from anon.
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 15
+
+[db.pooler]
+enabled = false
+port = 54329
+pool_mode = "transaction"
+default_pool_size = 20
+max_client_conn = 100
+
+[studio]
+enabled = true
+port = 54323
+
+[inbucket]
+enabled = true
+port = 54324
+
+[storage]
+enabled = true
+file_size_limit = "50MiB"
+
+[auth]
+enabled = true
+site_url = "http://localhost:3000"
+additional_redirect_urls = ["https://localhost:3000"]
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+refresh_token_reuse_interval = 10
+enable_signup = true
+enable_anonymous_sign_ins = false
+enable_manual_linking = false
+
+[auth.email]
+enable_signup = true
+double_confirm_changes = true
+enable_confirmations = true
+secure_password_change = true
+
+[auth.email.template.invite]
+subject = "You have been invited"
+
+[auth.sms]
+enable_signup = false
+enable_confirmations = false
+
+[edge_runtime]
+enabled = true
+policy = "oneshot"
+inspector_port = 8083
+
+[analytics]
+enabled = false

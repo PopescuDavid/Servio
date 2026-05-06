@@ -1,0 +1,503 @@
+# project_specs.md
+
+> Living spec. Update before each feature per CLAUDE.md.
+
+---
+
+## Completed: App skeleton + design system
+*See git history. Diner menu at `/r/maison/table/T1` is mocked, dashboard + kitchen are stubs.*
+
+---
+
+## Current task: Supabase foundation — schema + RLS + clients (Romania v1)
+
+### Goal
+Stand up the multi-tenant Supabase database **complete, correct, and security-hardened on the first migration**, plus the Next.js client wiring needed to query it. After this task the schema is final for v1 — every table, FK, index, enum, RLS policy, helper function, public view, and audit hook the rest of the app will need is in place. No application UI changes yet (mock menu still renders); next specs will swap reads/writes onto this foundation feature-by-feature.
+
+### Locale defaults (Romania)
+- **Currency:** `ron` (Romanian Leu). All money stored as `_bani` integers (1 RON = 100 bani). Display formatting `lei`.
+- **Locale:** `ro-RO`.
+- **Timezone:** `Europe/Bucharest`.
+- **Country code:** `RO`.
+- **VAT default:** `tax_rate_bps = 900` (9% — reduced VAT for restaurant/HORECA in Romania). Configurable per restaurant.
+- **Session expiry default:** **15 minutes, fixed window (no sliding extension).** Range: 10–120 min, configurable per restaurant.
+- **Session mode default:** **`staff_open_required`** — secure-by-default. Restaurants opt into `auto_open_on_scan` for frictionless flow.
+
+### Session security model — chosen design and why
+**Decision: short fixed expiry + transparent frontend re-open.**
+
+Why fixed beats sliding:
+- A sliding window can be kept alive indefinitely by an attacker who has the cookie — they just keep making requests.
+- A fixed window guarantees the cookie is dead after N minutes regardless of activity.
+
+Why the diner doesn't notice:
+- In `auto_open_on_scan` mode, opening a session is unauthenticated — visiting the URL is enough. The frontend silently calls the open-session endpoint when the cookie expires. The diner sees no interruption, no re-scan, no banner.
+- In `staff_open_required` mode, expiry IS visible: the diner sees "Ask staff to extend your table". That's the deliberate cost of the secure mode.
+
+What short expiry actually defends against:
+- ✓ Passive cookie theft (phone left on table, screen-share leak, browser cache theft) → window capped at 15 min.
+- ✓ Stale sessions after a diner leaves → next diner gets a clean session.
+- ✗ Active bot replay — the URL is public; a bot can re-open a session itself. Not solved by expiry alone.
+
+So short expiry is **one layer**, paired with:
+- **One active session per table** — partial unique index on `(table_id) WHERE status='active'`. Opening a new session auto-`expires` the previous one in the same transaction.
+- **SHA-256 hashed tokens** at rest — DB leak doesn't replay.
+- **Cookie path-scoped per-table** — `Path=/r/<slug>/table/<code>`; a copied cookie doesn't grant access to other tables.
+- **UA + IP fingerprint** captured at session open; mismatches logged to `audit_events` (don't block — flaky networks change IPs).
+- **Per-session rate limit** at the order-placement action (lands with the order spec): max 10 orders / 5 min / session.
+
+Why default to `staff_open_required`:
+- `auto_open_on_scan` lets anyone passing by open a session for any table. The session itself is harmless (no orders without the cookie back at the diner's device), but it pollutes audit logs and could be used as a DoS / spam vector.
+- `staff_open_required` makes the staff dashboard the auth boundary: a session only exists if a real human said "diners just sat down at T3". That matches how Romanian restaurant flow already works (waiter greets, takes drinks order).
+- Restaurants that want lower friction can opt in.
+
+### Why one big migration
+The user asked for "fully correctly initialized from the first time". A complete, reviewed initial migration:
+- avoids RLS / FK ordering surprises later
+- gives every future feature spec a stable target
+- lets us seed Maison once and keep using `/r/maison/table/T1` end-to-end through the rest of development
+
+### User role(s) affected
+- **Anon** (diner) — public menu read once `restaurants.is_published = true`; no order writes via RLS. Order placement is mediated by a service-role server action that validates the table-session cookie.
+- **`owner`** — full control inside their `restaurant_id`.
+- **`manager`** — menu / tables / sessions / orders.
+- **`waiter`** — sessions + mark orders served.
+- **`kitchen`** — read/update kitchen-station order items.
+- **`bar`** — read/update bar-station order items.
+- Cross-tenant access blocked at the RLS layer for every table that has `restaurant_id`.
+
+### Pages / routes
+None changed this task. Mock menu still renders. The next spec ("Replace mock with real menu") will swap the diner page onto Supabase.
+
+### Data model — full schema
+
+#### Enums
+| name | values |
+|---|---|
+| `member_role` | `owner`, `manager`, `waiter`, `kitchen`, `bar` |
+| `session_status` | `active`, `closed`, `expired`, `abandoned` |
+| `session_mode` | `auto_open_on_scan`, `staff_open_required` |
+| `tile_theme` | `light`, `parchment`, `dark` |
+| `station` | `kitchen`, `bar` |
+| `order_status` | `pending_payment`, `paid`, `preparing`, `ready`, `served`, `cancelled`, `refunded` |
+| `order_item_status` | `pending`, `preparing`, `ready`, `served`, `cancelled` |
+| `option_kind` | `single`, `multi` |
+
+#### Tables
+> All money columns are named `_bani` (Romanian subunit, 1 RON = 100 bani) and typed `integer`. No floats anywhere.
+
+| table | purpose | key columns |
+|---|---|---|
+| `restaurants` | tenant root | `id`, `slug citext` (unique, `^[a-z0-9-]{2,40}$`), `name`, `brand_mark`, `currency` (default `'ron'`), `locale` (default `'ro-RO'`), `timezone` (default `'Europe/Bucharest'`), `country_code` (default `'RO'`), `tax_rate_bps` (default 900 = 9% VAT), `tax_id` (CUI/CIF, nullable), `address`, `city`, `support_email citext`, `support_phone`, `business_hours jsonb` (shape `{mon:[{open:"10:00",close:"22:00"}], …}`), `session_mode` (default `staff_open_required`), `session_default_minutes` (default 15, CHECK 10–120), `min_order_bani` (default 0), `service_charge_bps` (default 0), `accepts_card bool` (default true), `accepts_cash bool` (default true), `is_published bool` (default false), `is_accepting_orders bool` (default true) — owner kill-switch, `theme_overrides jsonb`, `created_at`, `updated_at` |
+| `restaurant_members` | user ↔ restaurant ↔ role | `id`, `restaurant_id`, `user_id` (FK `auth.users` ON DELETE SET NULL), `role` (`member_role`), `created_by uuid`, unique (`restaurant_id`,`user_id`), `created_at`, `updated_at` |
+| `categories` | menu sections | `id`, `restaurant_id`, `name`, `tagline`, `theme` (`tile_theme`), `hero_img_colors text[2]`, `image_url`, `position int`, `is_active bool`, timestamps |
+| `items` | dishes / drinks | `id`, `restaurant_id`, `category_id`, `name`, `description`, `price_bani int CHECK >= 0`, `tag`, `image_url`, `img_colors text[2]`, `station` (`station`), `is_available bool`, `position int`, `allergens text[]`, timestamps |
+| `item_options` | option group on an item (Size, Extras…) | `id`, `item_id`, `restaurant_id` (denormalized for RLS), `name`, `kind` (`option_kind`), `is_required bool`, `position int` |
+| `item_option_choices` | individual option choice | `id`, `item_option_id`, `restaurant_id` (denormalized for RLS), `label`, `price_delta_bani int`, `position int`, `is_default bool` |
+| `tables` | physical tables | `id`, `restaurant_id`, `code citext` (unique within restaurant, e.g. `T1`), `label`, `seats int CHECK > 0`, `is_active bool`, `qr_revision int default 1` (bump to invalidate printed QR codes if needed), timestamps |
+| `table_sessions` | active diner session at a table | `id`, `restaurant_id`, `table_id`, **`token_hash bytea` (unique, sha256 of opaque 32-byte token; raw token never stored)**, `status` (`session_status`), `mode` (`session_mode` snapshot from restaurant at open time), `opened_by uuid` (`auth.users.id` nullable; required if `staff_open_required`), `opened_at`, `expires_at` (sliding), `last_activity_at`, `closed_at`, `closed_by uuid`, `client_user_agent text`, `client_ip inet`, timestamps |
+| `orders` | placed order | `id`, `restaurant_id`, `table_session_id`, `status` (`order_status`), `subtotal_bani`, `service_charge_bani`, `tax_bani`, `total_bani`, `currency`, `stripe_payment_intent_id`, `stripe_refund_id`, `fiscal_receipt_id text` (nullable — reserved for ANAF/POS integration), `paid_at`, `served_at`, `cancelled_at`, `notes`, `placed_by uuid` (nullable — null for diner-placed, staff `auth.users.id` for waiter-placed), timestamps |
+| `order_items` | line item with snapshotted name/price/options | `id`, `order_id`, `restaurant_id` (denormalized for RLS / KDS), `item_id` (FK ON DELETE SET NULL — keep history if item deleted), `name_snapshot`, `unit_price_bani_snapshot`, `quantity int default 1 CHECK > 0`, `options_snapshot jsonb` (shape `[{group_name,choice_label,price_delta_bani},…]`), `line_total_bani CHECK >= 0`, `station` (snapshot), `status` (`order_item_status`), `prepared_at`, `served_at`, timestamps |
+| `audit_events` | append-only audit trail for sensitive ops | `id`, `restaurant_id`, `actor_user_id` (nullable for system events), `event_type text` (`member.added`, `member.role_changed`, `member.removed`, `restaurant.published`, `restaurant.kill_switch_toggled`, `session.staff_opened`, `session.staff_closed`, `order.refunded`), `target_table text`, `target_id uuid`, `payload jsonb`, `client_ip inet`, `client_user_agent text`, `created_at` |
+
+#### Constraints / invariants
+- All `id` columns: `uuid` default `gen_random_uuid()`, primary key.
+- All FKs `on delete cascade` from parent (e.g. deleting a restaurant cascades) **except** `auth.users` references which are `on delete set null` (we don't want a user deletion to wipe restaurant data).
+- `restaurants.slug` matches `^[a-z0-9-]{2,40}$` (CHECK), `citext` so case-insensitive uniqueness.
+- `restaurants.currency in ('ron','eur','usd')` (CHECK — extensible later).
+- `restaurants.country_code` ISO-3166-1 alpha-2 (CHECK length=2).
+- `restaurants.tax_rate_bps between 0 and 10000`.
+- `restaurants.session_default_minutes between 10 and 120`.
+- `restaurants.service_charge_bps between 0 and 2500` (max 25%).
+- `restaurants.accepts_card OR restaurants.accepts_cash` must be true (CHECK — at least one payment method).
+- `tables.code` unique per restaurant (composite unique index, citext).
+- `items.price_bani >= 0`. `items.allergens` constrained to known set via CHECK or trigger (gluten, dairy, eggs, nuts, peanuts, soy, fish, shellfish, sesame, mustard, celery, sulphites, lupin, molluscs).
+- `table_sessions`: only one row per `table_id` with `status = 'active'` (partial unique index).
+- `orders.total_bani = subtotal_bani + service_charge_bani + tax_bani` (CHECK).
+- `orders.currency = restaurants.currency` enforced via trigger on insert.
+- `order_items.line_total_bani >= 0` (CHECK).
+- `order_items.restaurant_id` must equal `orders.restaurant_id` (CHECK via trigger or FK composite).
+- `restaurant_members`: a restaurant must have at least one `owner` at all times (trigger on UPDATE/DELETE).
+
+#### Indexes
+- `restaurants(slug)` unique.
+- `restaurant_members(user_id)` — for "what restaurants does this user belong to" lookup.
+- `categories(restaurant_id, position)`.
+- `items(restaurant_id, category_id, position)`.
+- `items(restaurant_id, is_available)`.
+- `item_options(item_id, position)`.
+- `item_option_choices(item_option_id, position)`.
+- `tables(restaurant_id, code)` unique.
+- `table_sessions(token)` unique.
+- `table_sessions(table_id) WHERE status='active'` unique partial.
+- `table_sessions(restaurant_id, status, expires_at)` — for the expiry sweeper.
+- `orders(restaurant_id, status, created_at desc)`.
+- `orders(table_session_id)`.
+- `order_items(order_id)`.
+- `order_items(restaurant_id, station, status, created_at)` — KDS query path.
+
+### Helper functions
+All in a private `app` schema (NOT exposed via PostgREST). All `SECURITY DEFINER` functions explicitly set `search_path = app, pg_catalog` to prevent search-path injection.
+
+| function | purpose | security |
+|---|---|---|
+| `app.set_updated_at()` | trigger — bumps `updated_at` on every row update | invoker, volatile |
+| `app.is_member_of(p_restaurant_id uuid) returns boolean` | does `auth.uid()` exist in `restaurant_members` for this restaurant? | DEFINER, EXECUTE granted to `authenticated` only |
+| `app.member_role(p_restaurant_id uuid) returns member_role` | role for `auth.uid()` in this restaurant, NULL if none | DEFINER, `authenticated` only |
+| `app.has_any_role(p_restaurant_id uuid, p_roles member_role[]) returns boolean` | role-gate check | DEFINER, `authenticated` only |
+| `app.hash_token(raw bytea) returns bytea` | `digest(raw, 'sha256')` — used by server actions to hash session tokens before lookup | invoker, immutable |
+| `app.expire_old_sessions() returns int` | bulk-update sessions where `expires_at < now()` and `status='active'` to `expired`. Called by `pg_cron` every minute. | DEFINER, EXECUTE granted to `service_role` only |
+| `app.guard_last_owner()` | trigger — block UPDATE/DELETE that would leave a restaurant without any `owner` | DEFINER |
+| `app.guard_currency_match()` | trigger — `orders.currency` must equal `restaurants.currency` on insert | invoker |
+| `app.guard_order_item_tenant()` | trigger — `order_items.restaurant_id` must match `orders.restaurant_id` | invoker |
+| `app.audit(event_type text, restaurant_id uuid, target_table text, target_id uuid, payload jsonb)` | append a row to `audit_events`; called from server actions | DEFINER, `authenticated` + `service_role` |
+
+`updated_at` triggers attached to: `restaurants`, `restaurant_members`, `categories`, `items`, `item_options`, `item_option_choices`, `tables`, `table_sessions`, `orders`, `order_items`.
+
+### RLS policies (every table has RLS enabled)
+
+#### Default-deny everywhere
+- `ALTER TABLE … ENABLE ROW LEVEL SECURITY` on every app table — including `audit_events`.
+- `REVOKE ALL ON SCHEMA public FROM PUBLIC` and `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC` to remove default Postgres grants.
+- Anon role gets **no direct table access**. Anon reads are routed through a small set of `public_*` views (see below).
+
+#### Public anon read — via views, not tables
+Anon's only schema surface is four views. Underlying tables are NOT granted to anon.
+
+| view | columns | filter |
+|---|---|---|
+| `public_restaurants` | `id, slug, name, brand_mark, currency, locale, timezone, theme_overrides, session_mode, is_accepting_orders, business_hours, support_email, support_phone, address, city` | `is_published = true` |
+| `public_categories` | `id, restaurant_id, name, tagline, theme, hero_img_colors, image_url, position` | parent restaurant `is_published` AND `is_active` |
+| `public_items` | `id, restaurant_id, category_id, name, description, price_bani, tag, image_url, img_colors, position, allergens` | parent restaurant `is_published` AND `is_available` |
+| `public_item_options` | `id, item_id, name, kind, is_required, position` + nested choices via separate view | parent restaurant `is_published` AND parent item `is_available` |
+| `public_item_option_choices` | `id, item_option_id, label, price_delta_bani, position, is_default` | parent published+available |
+
+Views are `SECURITY INVOKER` and use `WITH (security_invoker = true)` so they respect underlying RLS. But because anon has no direct grants on the base tables, we additionally grant SELECT on these views to `anon` and rely on the WHERE filter.
+
+To prevent enumeration of unpublished restaurants:
+- The view filter excludes them.
+- `restaurants` itself is not granted to anon (so even direct REST calls 401).
+
+#### Authenticated dashboard reads/writes
+For each tenant-owned table (`categories`, `items`, `item_options`, `item_option_choices`, `tables`, `table_sessions`, `orders`, `order_items`):
+- SELECT — `app.is_member_of(restaurant_id)`.
+- INSERT/UPDATE/DELETE — `app.has_any_role(restaurant_id, allowed)` where `allowed` is per-table:
+  - menu tables (`categories`, `items`, `item_options`, `item_option_choices`): `owner`, `manager`.
+  - `tables`: `owner`, `manager`.
+  - `table_sessions`: insert/update by `owner`, `manager`, `waiter`. Diner inserts go through service-role server action.
+  - `orders`: insert by `owner`, `manager`, `waiter`. Update status by `owner`, `manager`, `waiter`, plus `kitchen`/`bar` constrained to status transitions on items at their station (enforced in the server action, not in pure RLS).
+  - `order_items`: update (`status`, `prepared_at`, `served_at`) allowed for `owner`, `manager`, `waiter`, plus `kitchen` if `station='kitchen'`, `bar` if `station='bar'`.
+
+`restaurants` table:
+- SELECT — `is_published = true` OR `app.is_member_of(id)`.
+- UPDATE — `app.has_any_role(id, ['owner','manager'])`.
+- INSERT/DELETE — service-role only (creating a new restaurant tenant is provisioning).
+
+`restaurant_members` table:
+- SELECT — `app.is_member_of(restaurant_id)`.
+- INSERT/UPDATE/DELETE — `app.has_any_role(restaurant_id, ['owner'])`. Owner cannot demote / remove themselves if they are the last owner (enforced by trigger).
+
+#### Diner order writes (service role)
+Diner has no `auth.uid()`. The Next.js server action:
+1. Reads the HTTP-only cookie `srm_session` (raw 32-byte token, base64url).
+2. Computes `sha256(token)` and looks up `table_sessions WHERE token_hash = $1 AND status='active' AND expires_at > now()` via the unique index.
+3. Re-validates the session's `restaurant_id` and `table_id` match the URL (`slug`/`code`) — defends against cookie reuse on a different table.
+4. Re-validates every `item_id` is `is_available=true` and belongs to the same `restaurant_id`.
+5. Re-computes prices server-side from the DB (browser cart data is never trusted for pricing or item identity).
+6. Inserts the order using the **service role** client — bypassing RLS but enforcing tenancy via app code.
+7. Updates `table_sessions.last_activity_at = now()` (for telemetry/audit only — `expires_at` is **never** extended).
+
+If the lookup fails (expired/closed/missing): server clears the cookie and either (a) opens a fresh session in `auto_open_on_scan` mode, or (b) returns 401 with "Ask staff" in `staff_open_required` mode. The diner UI handles (a) transparently and surfaces (b) as a clear banner.
+
+The token's raw bytes are never persisted; `token_hash` is what's stored. The cookie is set with `Path=/r/<slug>/table/<code>` so it isn't sent to other tables' URLs.
+
+### API / server actions
+None this task. Just the wiring:
+- `lib/supabase/server.ts` — server-component / server-action client (uses cookies, anon key).
+- `lib/supabase/browser.ts` — client component client (anon key).
+- `lib/supabase/admin.ts` — service-role client. **Server-only.** Throws if imported from a client component.
+- `lib/supabase/middleware.ts` — Next middleware that refreshes auth cookies on each request.
+- `lib/database.types.ts` — typed schema generated by `supabase gen types typescript`.
+- `middleware.ts` (project root) — calls the Supabase middleware on `/dashboard/*`.
+
+### Stripe / payment impact
+Schema columns reserved on `orders`: `stripe_payment_intent_id`, `stripe_refund_id`, `paid_at`. No Stripe code yet.
+
+### Security rules — explicit checklist
+**Schema / DB**
+- All RLS policies default-deny (RLS enabled, no matching policy = no access).
+- `REVOKE ALL ON SCHEMA public FROM PUBLIC` + `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC` so anon doesn't inherit accidental grants.
+- Anon never queries base tables — only the four `public_*` views, and only their explicit columns.
+- Helper functions live in `app` schema, not `public`. The `app` schema is **not exposed via PostgREST** (`db_schemas` setting only includes `public`, `graphql_public`).
+- All `SECURITY DEFINER` functions explicitly `SET search_path = app, pg_catalog` to block search-path hijack.
+- No `SECURITY DEFINER` function is callable by anon.
+- `app.expire_old_sessions` EXECUTE granted only to `service_role` (called by `pg_cron`).
+- `audit_events` is append-only — UPDATE/DELETE policies deny everyone except service-role.
+- Session tokens stored as `bytea` SHA-256 hash, never raw. Even a full DB dump can't replay sessions.
+- Prepared-statement / parameter binding everywhere; the codebase never builds SQL strings.
+
+**App**
+- Service-role key is **only** read in `lib/supabase/admin.ts`. That file starts with `import 'server-only'` so any accidental client-component import becomes a Next build error.
+- `.env.local` is gitignored; `SUPABASE_SERVICE_ROLE_KEY` lives only there and in Vercel server-side env.
+- Diner cookie `srm_session` is HTTP-only, `Secure` in production, `SameSite=Lax`, path-scoped to `/r`, max-age = `session_default_minutes * 60`.
+- Server actions re-validate everything: item availability, prices, restaurant_id of every cart line, session activity. Browser cart data is never trusted for money.
+- `restaurant_id` is a parameter on every privileged server action; it is checked against `app.is_member_of()` before any write — never inferred from the request body alone.
+- Rate limiting: scaffolded as a TODO (lands in the order-placement spec) — Vercel Edge Middleware + Upstash, e.g. 10 orders / minute / `table_session_id`, 30 menu reads / sec / IP.
+
+**Romanian regulatory bits to keep in mind (out of scope for this spec, but the schema supports them)**
+- VAT-registered businesses must issue fiscal receipts. `orders.id` will pair with a fiscal receipt id from a future POS/ANAF integration; column reserved as `orders.fiscal_receipt_id` — **add now** to avoid a migration later.
+- ANAF e-Factura (B2B) eventually needs `tax_id` (CUI) on the restaurant — already added.
+
+### Edge cases
+- New restaurant created with no menu → diner page shows empty state (handled in next spec).
+- Diner scans QR for a table that has no active session and `session_mode = staff_open_required` → server returns "Ask staff to open your table" placeholder.
+- Diner scans QR for an expired session → middleware deletes the cookie, server starts a fresh session per `session_mode`.
+- Two diners on one table → they share the same `table_session_id` (cookie-shared by URL); orders are pooled to the table session, not to a specific diner.
+- Owner removes themselves → trigger blocks if they are the last owner.
+- Item is set unavailable mid-order → diner sees stale UI until refresh; order placement re-validates and rejects unavailable items.
+- `is_accepting_orders = false` (kill-switch) → diner page renders read-only menu with "Currently not accepting orders" banner; order server action returns 409.
+- Restaurant unpublished while diners are mid-order → existing active sessions can still place orders (their cookie is valid); new diners hit a 404. We don't yank in-flight diners.
+- Cookie tampering → `token_hash` lookup fails → 401, cookie cleared.
+- Restaurant changes currency mid-life → blocked by trigger if any non-cancelled orders exist (fail-loud rather than silently mismatch).
+- Session expires mid-meal in `auto_open_on_scan` mode → frontend silently opens a new session, retries the action; diner sees no banner.
+- Session expires mid-meal in `staff_open_required` mode → diner sees "Ask staff to extend your table" banner, dashboard "Active tables" view shows the expired one with a one-click "Reopen" button.
+- Restaurant config flips `accepts_card`/`accepts_cash` mid-order → checkout server action re-validates against current config; rejects with a clear error if the diner's chosen method is no longer accepted.
+- Restaurant flips `session_mode` from `auto_open_on_scan` to `staff_open_required` while sessions are active → existing sessions remain valid until their fixed expiry; new scans require staff.
+
+### Done criteria
+- `supabase init` directory committed.
+- `supabase/migrations/0001_init.sql` created — schema, types, tables, indexes, constraints, triggers.
+- `supabase/migrations/0002_rls.sql` created — `app` schema, helper functions, public views, RLS enable + policies, REVOKEs, GRANTs.
+- `supabase/seed.sql` created — inserts Maison (Bucharest address, RON currency, 9% VAT, **15-min fixed sessions, `staff_open_required`**, `accepts_card=true`, `accepts_cash=true`, `is_published=true`), 3 categories, 9 items, 2 option groups (Size, Extras), 6 tables (`T1`–`T6`). Seed does NOT create `auth.users` rows — owner accounts are created by the user signing up through the auth UI in a later spec.
+- `supabase db push` against the user's project succeeds with no errors.
+- `supabase db execute --linked --file supabase/seed.sql` loads Maison.
+- `npx supabase gen types typescript --linked > lib/database.types.ts` succeeds.
+- `lib/supabase/{server,browser,admin,middleware}.ts` + root `middleware.ts` written, typed, with `import 'server-only'` on `admin.ts`.
+- `npm run build` and `npm run typecheck` both pass.
+- App still runs unchanged (`/r/maison/table/T1` still uses the mock — replacement is the next spec).
+
+### File plan
+```
+supabase/
+  config.toml                    ← supabase init
+  migrations/
+    0001_init.sql                ← schema, indexes, triggers, constraints
+    0002_rls.sql                 ← app schema, helpers, RLS policies
+  seed.sql                       ← Maison + items + options + tables
+lib/
+  supabase/
+    server.ts                    ← createClient() with Next cookies
+    browser.ts                   ← createClient() for client components
+    admin.ts                     ← service-role client (server-only)
+    middleware.ts                ← updateSession() helper for Next middleware
+  database.types.ts              ← generated types
+middleware.ts                    ← Next middleware entry
+.env.local.example               ← already exists; add SUPABASE_PROJECT_REF
+```
+
+### Out of scope (next specs, in this order)
+1. **Auth UI** — sign in / sign out for staff; `/dashboard/*` middleware redirect to `/sign-in`.
+2. **Replace mock menu with real query** — diner page fetches from Supabase, deletes `lib/mock-menu.ts`.
+3. **Table session lifecycle** — QR scan opens session, sets cookie, server-side validation on order placement; expiry sweeper cron.
+4. **Order placement + Stripe** — checkout server action, payment intent, webhook → `paid`.
+5. **KDS realtime** — `/dashboard/kitchen` subscribes to `order_items` changes filtered by station.
+6. **Dashboard CRUD** — menu / tables / sessions / orders management screens.
+
+---
+
+## Step-by-step runbook (you ↔ me)
+
+This is what we'll do in order. **Do not run anything until I tell you the spec is approved and the files are written.**
+
+| # | Who | Step | Output |
+|---|---|---|---|
+| 1 | **You** | Approve this spec or note changes. | "approved" |
+| 2 | Me | Write all files in the file plan. | committed locally |
+| 3 | **You** | Create the Supabase project at supabase.com (free tier). Note the **Project Ref** (e.g. `abcd1234efgh`) from the URL or Settings → General. | project ref |
+| 4 | **You** | In Project Settings → API, copy the three values into `.env.local` (use `.env.local.example` as template): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`. | `.env.local` |
+| 5 | **You** | Install the Supabase CLI: `npm install -g supabase`. Verify with `supabase --version`. | CLI installed |
+| 6 | **You** | `supabase login` (opens browser, paste token). | logged in |
+| 7 | **You** | From the project root: `supabase link --project-ref <your-ref>`. Enter DB password when prompted. | linked |
+| 8 | **You** | `supabase db push` — pushes both migrations. | schema applied |
+| 9 | **You** | `npx supabase db reset --linked --no-seed` is **NOT** what we run on a real project (it drops data). For seeding the linked project we'll run `supabase db execute --linked --file supabase/seed.sql` instead. | seed loaded |
+| 10 | **You** | `npx supabase gen types typescript --linked > lib/database.types.ts` | types generated |
+| 11 | **You** | `npm run build` to verify types compile. Send me the output. | green build |
+| 12 | Me | If anything failed at step 8/9/10/11, diagnose and ship a follow-up migration. | fixes |
+
+I'll write the migrations so they're idempotent where it matters and ordered correctly so step 8 succeeds top-to-bottom.
+
+---
+
+## Completed: Supabase foundation
+Migrations applied to project `ibosibrmeajquqtnpxcb`. Maison seeded (3 categories, 9 items, 6 tables, 2 option groups, 4 choices). `lib/database.types.ts` regenerated. `npm run build` green. `lib/mock-menu.ts` still in use by the diner page — replaced in spec #2.
+
+---
+
+## Current task: Auth UI + dashboard shell
+
+### Goal
+Stand up email/password authentication so restaurant staff can sign in to the dashboard, and so future specs can rely on `auth.uid()` being a real user. Add a minimal dashboard shell with **current user / restaurant / role / sign-out**, and a guard that bounces unauthenticated visitors away from `/dashboard/*`. After this task: you (or any owner) can sign up, get bound to Maison as `owner` via a one-time bootstrap step, sign in, see your role, and sign out. No menu/order CRUD yet — that's spec #6.
+
+### Why this is first
+Every later spec assumes a logged-in staff user. Without auth: no RLS coverage on dashboard reads, no `placed_by` on staff-created orders, no way to test the role-gated policies we already shipped, no way to manage anything in the browser. It also closes the loop on the security model — RLS denies cross-tenant access, and now we have the user identity that RLS keys off.
+
+### User role(s) affected
+- **Anon** — visits `/sign-in`, `/sign-up`, password-reset pages. Anon visiting `/dashboard/*` is redirected to `/sign-in?next=...`.
+- **Authenticated, no membership** — signed in but not in `restaurant_members`. Lands on `/dashboard/no-access` with copy "Ask your owner to invite you." (Future invite flow handles this properly.)
+- **Authenticated, single membership** — auto-selected on dashboard load.
+- **Authenticated, multi-restaurant** — sees a restaurant switcher. Active selection persisted in a cookie `srm_active_restaurant`.
+- All five member roles (`owner`, `manager`, `waiter`, `kitchen`, `bar`) are authenticated identically; what they can DO is gated by RLS + future per-page role checks.
+
+### Pages / routes
+| route | render | purpose |
+|---|---|---|
+| `/sign-in` | server component | email + password form; redirects to `next` param or `/dashboard` on success |
+| `/sign-up` | server component | email + password + password confirm; on success says "check your email" |
+| `/auth/callback` | route handler | exchanges Supabase email-confirmation `?code=` for a session cookie, then redirects |
+| `/auth/forgot-password` | server component | enter email → Supabase sends reset link |
+| `/auth/reset-password` | server component | new password form (reached via the email link) |
+| `/sign-out` | route handler (POST only) | clears session, redirects to `/sign-in` |
+| `/dashboard` | server component | auth-guarded; shows current user/restaurant/role; placeholder cards for upcoming sections |
+| `/dashboard/no-access` | server component | shown when authenticated user has no `restaurant_members` row |
+| `/dashboard/kitchen` | (already exists) | gets the same dashboard shell wrapping |
+
+Dashboard layout (`app/dashboard/layout.tsx`) gets a top bar:
+- Brand mark + restaurant name + role badge
+- Restaurant switcher dropdown (only if user has 2+ memberships)
+- User email
+- Sign-out button (form POST → `/sign-out`)
+
+### Data model changes
+**None.** `restaurant_members` already exists from spec #1. `auth.users` is managed by Supabase Auth.
+
+### API / server actions
+| file | export | purpose |
+|---|---|---|
+| `app/sign-in/actions.ts` | `signIn(formData)` | Supabase `auth.signInWithPassword`; on success redirect to `next` or `/dashboard`; on error return `{ error }` |
+| `app/sign-up/actions.ts` | `signUp(formData)` | Supabase `auth.signUp` with `emailRedirectTo` pointing at `/auth/callback`; on success render "check your email" state |
+| `app/auth/forgot-password/actions.ts` | `requestPasswordReset(formData)` | `auth.resetPasswordForEmail` |
+| `app/auth/reset-password/actions.ts` | `updatePassword(formData)` | `auth.updateUser({ password })` |
+| `app/sign-out/route.ts` | `POST` | `auth.signOut`; redirects to `/sign-in` |
+| `app/auth/callback/route.ts` | `GET` | `auth.exchangeCodeForSession(code)`; redirects to `/dashboard` |
+| `lib/auth/current.ts` | `getCurrentUser()`, `getCurrentMembership()`, `getActiveRestaurant()` | server-only helpers used by the dashboard layout |
+
+Form validation: native HTML5 `required` + `type=email` + `minLength=8` for passwords. Server actions re-validate (don't trust the browser).
+
+### Supabase / RLS impact
+- **No new policies.** `restaurant_members` already has `members_select_member` (read for any member of the restaurant). The dashboard reads "what restaurants does the current user belong to" via `select restaurant_id, role, restaurants(slug,name) from restaurant_members where user_id = auth.uid()` — RLS lets each user see their own membership row because they ARE a member of that restaurant.
+- **Email templates** — Supabase dashboard → Auth → Email Templates. The "Confirm signup" template's redirect URL must point at `<site_url>/auth/callback`. The "Reset password" template's redirect URL points at `<site_url>/auth/reset-password`. Default Supabase templates already contain `{{ .ConfirmationURL }}` so this works as long as the site URL is configured in Auth settings.
+- **Site URL + redirect allowlist** — Supabase dashboard → Auth → URL Configuration:
+  - Site URL: `http://localhost:3000` (dev) or your Vercel URL (prod)
+  - Additional Redirect URLs: include `http://localhost:3000/auth/callback`, `http://localhost:3000/auth/reset-password`
+- **One-time owner bootstrap** — after I sign up `cristipope23@gmail.com`, I run a one-line SQL in the Supabase SQL editor (provided in the runbook) to insert a `restaurant_members` row binding my user_id to Maison as `owner`. Future "invite staff" spec replaces this with an invitation flow.
+
+### Stripe / payment impact
+None.
+
+### Security rules
+- **Server-action only writes.** All auth mutations (sign in, sign up, sign out, reset) go through server actions / route handlers — never client-side `supabase.auth.*` from a form. This keeps the cookie-set semantics correct under SSR and avoids token leakage in client logs.
+- **Middleware enforces auth on `/dashboard/*` and `/sign-out`.** Already wired to `lib/supabase/middleware.ts`; we'll extend it to do the redirect logic.
+- **Logged-in users get bounced FROM `/sign-in` and `/sign-up`** to `/dashboard` (prevents stale session confusion).
+- **`next` param is sanitized.** Only relative paths starting with `/` and not starting with `//` are honored — never an absolute URL (open-redirect prevention).
+- **Sign-out is POST-only.** A GET `/sign-out` would let a CSRF image tag log users out. POST + form action only.
+- **No "remember me" toggle.** Supabase JWT expiry is set in `supabase/config.toml` (1 hour); refresh tokens rotate; that's the policy.
+- **Password minimum 8 chars** enforced both client-side (HTML attr) and server-side (server action validates).
+- **Rate limiting** — Supabase has built-in auth rate limits (sign-in: 30/hr/IP, password reset: 5/hr/email). We don't add app-level limiting in this spec.
+- **Error messages are generic.** "Invalid email or password" — never disclose which one was wrong (account-enumeration defense).
+- **Supabase `enable_anonymous_sign_ins = false`** — already set in `supabase/config.toml`. Confirms anon JWTs cannot be issued by mistake.
+
+### Edge cases
+- User signs up with an email already in the system → Supabase returns a generic "check your email" response (per Supabase's anti-enumeration default); UI mirrors that messaging.
+- User clicks an expired email confirmation link → callback fails, shows "Link expired — request a new one" with a link to `/sign-up`.
+- User confirms email but has no `restaurant_members` row → lands on `/dashboard/no-access`, not a 403.
+- User in two restaurants switches via dropdown → cookie updates, page revalidates with the new restaurant context.
+- User's only `restaurant_members` row is deleted while signed in → on next request they hit `/dashboard/no-access`.
+- User changes password while in another tab → next mutation fails with "session expired"; middleware refresh catches it on the following request.
+- Browser blocks third-party cookies for the Supabase domain → auth cookies are first-party (set on our app domain), so this isn't a problem.
+- User signs out in tab A while tab B is open → tab B's next request hits middleware, which refreshes the (now-revoked) session and gets a 401 → middleware redirects to `/sign-in`.
+- `/sign-in?next=/some/external/url` → sanitizer strips it; defaults to `/dashboard`.
+- Supabase project is paused / DB unreachable → server actions return a friendly "Service temporarily unavailable" error rather than a 500 stacktrace.
+- User on `/dashboard` while their Supabase email/password gets rotated by an admin → next refresh fails → bounce to `/sign-in`.
+
+### Done criteria
+- All routes above implemented with the design system's look (`@/.design-pkg`/Tailwind tokens already in `globals.css`).
+- Middleware:
+  - Anon visiting `/dashboard/*` → 302 to `/sign-in?next=<original>`.
+  - Authenticated visiting `/sign-in`, `/sign-up`, `/auth/forgot-password` → 302 to `/dashboard`.
+- Dashboard layout shows: restaurant name, role badge, user email, sign-out button. Restaurant switcher only if 2+ memberships.
+- `/dashboard/no-access` renders for authenticated users without a `restaurant_members` row.
+- Sign up → confirmation email → click link → land on `/dashboard/no-access`.
+- After bootstrap SQL: refresh `/dashboard` → see Maison + role badge "owner".
+- Sign out → bounced to `/sign-in`.
+- Forgot password → email → reset → sign in with new password.
+- `npm run typecheck` and `npm run build` green.
+- Diner page (`/r/maison/table/T1`) still renders the mock menu (untouched in this spec).
+
+### File plan
+```
+app/
+  sign-in/
+    page.tsx           ← form
+    actions.ts         ← server action signIn()
+  sign-up/
+    page.tsx           ← form + success state
+    actions.ts         ← server action signUp()
+  auth/
+    callback/route.ts  ← GET — exchange code for session
+    forgot-password/
+      page.tsx
+      actions.ts       ← requestPasswordReset()
+    reset-password/
+      page.tsx
+      actions.ts       ← updatePassword()
+  sign-out/
+    route.ts           ← POST — sign out + redirect
+  dashboard/
+    layout.tsx         ← UPDATED — add top bar, role badge, sign-out
+    page.tsx           ← UPDATED — show member dashboard
+    no-access/
+      page.tsx         ← "ask your owner to invite you"
+    switch-restaurant/
+      route.ts         ← POST — set srm_active_restaurant cookie + redirect
+components/
+  auth/
+    AuthCard.tsx       ← shared shell for sign-in/up/reset cards
+    SubmitButton.tsx   ← form button with pending state via useFormStatus
+  dashboard/
+    DashboardTopBar.tsx
+    RestaurantSwitcher.tsx
+    SignOutButton.tsx
+lib/
+  auth/
+    current.ts         ← getCurrentUser, getCurrentMembership, getActiveRestaurant
+  supabase/
+    middleware.ts      ← UPDATED — add the dashboard redirect logic
+middleware.ts          ← matcher already covers /dashboard, /sign-in, /sign-up, /auth/*; add /sign-out
+```
+
+### Out of scope (next specs, in this order)
+1. **Replace mock menu with real query** — diner page fetches from `public_*` views, deletes `lib/mock-menu.ts`.
+2. **Table session lifecycle** — QR scan opens session, sets cookie, server-side validation; expiry sweeper already running via `pg_cron`.
+3. **Order placement + Stripe** — checkout server action, payment intent, webhook → `paid`.
+4. **KDS realtime** — `/dashboard/kitchen` subscribes to `order_items` filtered by station.
+5. **Dashboard CRUD** — menu / tables / sessions / orders management screens.
+6. **Invite staff flow** — owner invites by email → invitee confirms → `restaurant_members` row created (replaces the manual SQL bootstrap).
+
+---
+
+## Step-by-step runbook (you ↔ me) — Auth UI
+
+| # | Who | Step | Output |
+|---|---|---|---|
+| 1 | **You** | Approve this spec or note changes. | "approved" |
+| 2 | Me | Write all files in the file plan; verify `npm run build`. | green build |
+| 3 | **You** | Supabase dashboard → **Auth → URL Configuration**: set Site URL to `http://localhost:3000`. Add `http://localhost:3000/auth/callback` and `http://localhost:3000/auth/reset-password` under "Redirect URLs". | URLs configured |
+| 4 | **You** | `npm run dev` → open `http://localhost:3000/sign-up` → sign up with `cristipope23@gmail.com`. Check your inbox, click the confirmation link. | account created |
+| 5 | **You** | Open Supabase SQL editor and run the one-line bootstrap I'll provide (binds your user_id to Maison as `owner`). | owner bootstrapped |
+| 6 | **You** | Refresh `/dashboard` → you should see "Maison · owner · cristipope23@gmail.com" and a sign-out button. | dashboard works |
+| 7 | **You** | Try signing out, signing back in, the forgot-password flow. Send me the result. | end-to-end verified |
+
+---
+
+## Awaiting approval
+Reply **"approved"** (or tell me what to change — auth method, route names, scope, layout) and I'll build it. The bootstrap SQL I'll hand you in step 5 is one line; you don't need to author it.

@@ -1,0 +1,33 @@
+node_modules
+.next
+out
+dist
+.env
+.env.local
+.env.*.local
+*.tsbuildinfo
+next-env.d.ts
+.DS_Store
+.vercel
+.design-pkg
+.design-pkg.tar
+
+# Supabase CLI working state — local cache, never push.
+supabase/.temp/
+supabase/.branches/
+
+# Logs / editor
+*.log
+npm-debug.log*
+.idea/
+.vscode/
+*.swp
+
+# Local Claude Code config
+.claude/
+
+# Loose secret files that should never be committed.
+*password*.txt
+*credentials*.txt
+*.pem
+*.key

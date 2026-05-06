@@ -1,0 +1,99 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================
+   SMART RESTAURANT MENU — Design Tokens
+   Ported from .design-pkg/.../colors_and_type.css
+   SF Pro is Apple-proprietary; Inter is the open substitute.
+   On Apple devices, system-ui resolves to real SF Pro.
+   ============================================================ */
+:root {
+  --font-display: 'SF Pro Display', system-ui, -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
+  --font-body:    'SF Pro Text',    system-ui, -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
+
+  /* Brand & accent — single accent only */
+  --color-action:          #0066cc;
+  --color-action-focus:    #0071e3;
+  --color-action-on-dark:  #2997ff;
+
+  /* Surfaces */
+  --color-canvas:     #ffffff;
+  --color-parchment:  #f5f5f7;
+  --color-pearl:      #fafafc;
+  --color-tile-1:     #272729;
+  --color-tile-2:     #2a2a2c;
+  --color-tile-3:     #252527;
+  --color-black:      #000000;
+
+  /* Text */
+  --color-ink:        #1d1d1f;
+  --color-ink-80:     #333333;
+  --color-ink-muted:  #7a7a7a;
+  --color-on-dark:    #ffffff;
+  --color-on-dark-muted: #cccccc;
+
+  /* Hairlines */
+  --color-divider:  #f0f0f0;
+  --color-hairline: #e0e0e0;
+
+  /* Single system shadow — product imagery only */
+  --shadow-product: rgba(0, 0, 0, 0.22) 3px 5px 30px 0px;
+
+  /* Frosted glass */
+  --backdrop-frosted: saturate(180%) blur(20px);
+}
+
+@layer base {
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+  }
+
+  body {
+    font-family: var(--font-body);
+    font-size: 17px;
+    font-weight: 400;
+    line-height: 1.47;
+    letter-spacing: -0.022em;
+    color: var(--color-ink);
+    background: var(--color-canvas);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    color: var(--color-ink);
+    margin: 0;
+  }
+  h1 { font-size: 56px; line-height: 1.07; letter-spacing: -0.028em; }
+  h2 { font-size: 40px; line-height: 1.10; letter-spacing: 0; }
+  h3 { font-size: 34px; line-height: 1.47; letter-spacing: -0.011em; }
+
+  p { margin: 0; }
+
+  a {
+    color: var(--color-action);
+    text-decoration: none;
+  }
+  a:focus-visible,
+  button:focus-visible {
+    outline: 2px solid var(--color-action-focus);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+
+  /* Single system-wide press state */
+  button:active {
+    transform: scale(0.95);
+  }
+  button {
+    transition: transform 120ms ease-out;
+  }
+}
