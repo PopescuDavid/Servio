@@ -501,3 +501,312 @@ middleware.ts          ← matcher already covers /dashboard, /sign-in, /sign-up
 
 ## Awaiting approval
 Reply **"approved"** (or tell me what to change — auth method, route names, scope, layout) and I'll build it. The bootstrap SQL I'll hand you in step 5 is one line; you don't need to author it.
+
+---
+
+## Completed: Auth UI + dashboard shell
+*Sign-in, sign-up, password reset, callback, sign-out, dashboard top bar with role badge / restaurant switcher, `/dashboard/no-access`, middleware redirect logic. See git diff and on-disk files.*
+
+---
+
+## Current task: Replace mock diner menu with real Supabase reads
+
+### Goal
+Make `/r/[slug]/table/[tableCode]` render the real, seeded Maison menu by reading from the five `public_*` views via the anon Supabase client. Delete `lib/mock-menu.ts`. The diner page becomes the first feature that actually proves the multi-tenant data model end-to-end. Cart state stays in-memory (no orders yet — that's the next spec). No table-session validation yet — that's the spec after.
+
+### Why this is next
+- It's the smallest possible read-only feature that exercises every piece of the foundation: `public_*` views, default-deny RLS for anon, the typed Supabase client, server components fetching, and the shape contract with the existing UI components.
+- Catches any bug in the view definitions, anon grants, or join paths before we layer writes (orders) on top.
+- Lets us see real Romanian copy + lei pricing in the UI — a tangible milestone for review.
+
+### User role(s) affected
+- **Anon** (diner) — reads `public_restaurants`, `public_categories`, `public_items`, `public_item_options`, `public_item_option_choices`. No writes anywhere.
+- No authenticated role changes.
+
+### Pages / routes
+- `/r/[slug]/table/[tableCode]` — converted from mock to real read.
+- All other routes untouched.
+
+### Data model changes
+**None.** All five views already exist from spec #1.
+
+### API / server actions
+No mutating actions. New server-only data layer:
+| file | export | purpose |
+|---|---|---|
+| `lib/menu/types.ts` | `Restaurant`, `Category`, `Item`, `ItemOption`, `ItemOptionChoice` (camelCase, UI-shaped) | Client-facing shapes the existing menu components already expect |
+| `lib/menu/load.ts` | `loadDinerMenu(slug)` | Server-only function: fetches restaurant + nested categories/items/options/choices in **one batched round-trip**, maps snake_case → camelCase, returns shaped data or `null` if restaurant not published |
+| `lib/menu/format.ts` | `formatBani(value, currency, locale)` | Currency formatter. `1450, 'ron', 'ro-RO'` → `"14,50 lei"`. Used in ItemCard, ItemDetail, OrderBar, and the dashboard later. |
+
+`loadDinerMenu` strategy — minimize round-trips:
+1. `public_restaurants` by `slug` → 1 row or none. Return `null` on none.
+2. `public_categories` by `restaurant_id` + nested `public_items` (Supabase nested select syntax). 1 round-trip.
+3. `public_item_options` by `item_id IN (...)` + nested `public_item_option_choices`. 1 round-trip.
+
+Three round-trips total. Could be done in fewer with a more complex nested select, but three is fine and easier to debug.
+
+### Supabase / RLS impact
+- **No new policies.** Anon already has SELECT on the five views from spec #1.
+- **Verifying** anon access during build: a check script (`scripts/verify-anon-read.ts`, not committed in this spec — out of scope) would log into the anon client and try to read each view. For this spec, manual browser test of `/r/maison/table/T1` against a deployed-style preview is enough.
+
+### Stripe / payment impact
+None.
+
+### Security rules
+- The diner page uses the **anon-keyed** server client (`lib/supabase/server.ts`). Service role is never touched here — the diner has no authority that could justify bypassing RLS for menu reads.
+- The page is a **server component** that runs on the server; no Supabase keys leak to the browser.
+- The cart remains client-side state via `CartProvider`. Prices for display only — the eventual order action (next spec) will re-fetch and re-compute prices from the DB. Browser cart is never trusted.
+- No PII reaches the diner. `public_restaurants` exposes `support_email`/`support_phone` because they're already public-facing on a printed menu / website.
+- Unknown `tableCode` is **not validated** in this spec — it's passed through as a display string ("Table T1"). Real table validation lands with the session spec, where unknown codes return "Ask staff to open your table".
+- Unknown / unpublished `slug` → `notFound()` (404).
+
+### Component / shape changes
+| component | change |
+|---|---|
+| `ItemDetail.tsx` | Currently has **hardcoded** `OPTION_GROUPS` (Size, Extras). Rewrite to render dynamically from the item's `options` (an array of `ItemOption`, each with its own `choices`). If the item has no options, hide the chip section entirely and show only the price + "Add to order" button. |
+| `ItemCard.tsx` | Change `item.price` (was a `string` formatted like `"$14"`) to `item.priceBani` (integer). Use `formatBani` for display. |
+| `OrderBar.tsx` + `CartProvider.tsx` | `CartLine.total` becomes `totalBani`. Display via `formatBani`. Existing `size` / `extras` fields stay (the data model supports them; they're now driven by the chosen `ItemOption` selections). |
+| `MenuTile.tsx` | No change — already takes a category-shaped object. |
+| `Footer.tsx` | Use `restaurant.name` (already passed in). No menu link wiring changes (those are static category names from the design). |
+| `GlobalNav.tsx` | Receives `restaurant.navLinks` — same shape. We compute it from `categories.map(c => c.name)` so it matches the real categories. |
+
+**Allergens display** — `ItemDetail` gets a small caption row: "Contains: gluten, dairy" if the item has allergens, hidden otherwise. Sentence case per the brand voice.
+
+**Empty states** (graceful, no error):
+- Restaurant has no categories → footer-only page with a small "Menu coming soon" placeholder.
+- Category has no items → category tile renders alone (header + tagline + hero image), no item grid.
+
+### Edge cases
+- `is_published = false` → views return nothing → `notFound()`.
+- `is_accepting_orders = false` (kill-switch) → render menu read-only with a single sticky banner: "We're not taking orders right now." Add-to-cart still works locally (no real harm — order placement isn't wired yet); when orders land in the next spec, the action will reject.
+- Network / DB error on fetch → throw → Next renders the nearest `error.tsx`. We add `app/r/[slug]/table/[tableCode]/error.tsx` with a "Couldn't load the menu — please try again" message and a refresh button.
+- Item with `is_available = false` is filtered out by the view, never appears.
+- Item has options but all options have `is_required = false` → "Add to order" works without picking any choice; required options block "Add to order" until satisfied (already the configurator's contract; just data-driven now).
+- An item's `options` come back empty — render the configurator without any chip groups; just the description + allergens + Add button.
+
+### Performance
+- Server-side fetch: three Supabase round-trips, all parallelizable after the first (need the restaurant id and item ids).
+- Page rendered dynamically per request (`dynamic = 'force-dynamic'`). ISR / revalidation is a future optimization once menu CRUD lands.
+- No N+1: items + options + choices are batched, not fetched per-item.
+
+### Done criteria
+- `lib/mock-menu.ts` deleted.
+- `/r/maison/table/T1` renders the seeded Maison menu: 3 categories (Starters / Mains / Desserts), 9 items with Romanian names + lei pricing.
+- Tapping "Pappardelle" opens the configurator with the real Mărime + Extra option groups and choices, with correct price deltas (`+15,00 lei`, etc.).
+- Adding items to the cart still surfaces the floating `OrderBar` with the right total in lei.
+- `/r/unknown/table/T1` returns 404.
+- `is_accepting_orders = false` (test by toggling the column in SQL editor) shows the banner.
+- `npm run typecheck` and `npm run build` green.
+- Manual browser test: dev server up, page loads in < 1s with no console errors.
+
+### File plan
+```
+lib/
+  menu/
+    types.ts                                 ← NEW: UI-shaped types
+    load.ts                                  ← NEW: loadDinerMenu(slug)
+    format.ts                                ← NEW: formatBani helper
+  mock-menu.ts                               ← DELETE
+app/r/[slug]/table/[tableCode]/
+  page.tsx                                   ← UPDATED: server fetch + notFound
+  DinerMenu.tsx                              ← UPDATED: drives off loaded data
+  error.tsx                                  ← NEW: friendly fetch error fallback
+components/menu/
+  ItemDetail.tsx                             ← UPDATED: dynamic option groups + allergens
+  ItemCard.tsx                               ← UPDATED: formatBani for price
+  OrderBar.tsx                               ← UPDATED: formatBani
+  CartProvider.tsx                           ← UPDATED: totalBani; same API shape otherwise
+  AcceptingOrdersBanner.tsx                  ← NEW: tiny ribbon when kill-switch is on
+```
+
+### Out of scope (next specs, in this order)
+1. **Table session lifecycle** — QR scan opens session in `staff_open_required` (default) or `auto_open_on_scan` mode; cookie set; validation on order placement.
+2. **Order placement (cash / pay-later first, Stripe second)** — server action validates session + recomputes prices + writes `orders` and `order_items` via service role.
+3. **Stripe checkout** — payment intent, webhook → `paid` → KDS ticket.
+4. **KDS realtime** — `/dashboard/kitchen` subscribes to `order_items` filtered by station.
+5. **Dashboard CRUD** — menu / tables / sessions / orders / settings.
+6. **Invite staff flow**.
+
+### Step-by-step runbook
+| # | Who | Step |
+|---|---|---|
+| 1 | **You** | Approve this spec or note changes ("approved" or tweaks). |
+| 2 | Me | Write all files in the file plan; verify `npm run typecheck` + `npm run build` are green; run the dev server and smoke-test `/r/maison/table/T1`. |
+| 3 | **You** | Open `http://localhost:3000/r/maison/table/T1` — confirm Romanian copy, lei prices, and Pappardelle's real options. Try toggling `update public.restaurants set is_accepting_orders = false where slug = 'maison';` in the SQL editor to see the banner. Flip it back. |
+| 4 | Me | Fix anything broken; advance to next spec (table session lifecycle). |
+
+### Awaiting approval
+Reply **"approved"** or tell me what to change. Things you might want to push back on:
+- **Three round-trips** vs one big nested select — three is debuggable; one is faster. Default: three.
+- **Allergens display** — yes/no.
+- **Banner copy for kill-switch** — current draft is "We're not taking orders right now." Open to better.
+- **ISR / caching** — currently `dynamic = 'force-dynamic'`. Could add `revalidate = 60` to cache for 1 min, with the cost that menu edits take up to a minute to appear.
+
+---
+
+## Completed: Replace mock diner menu with real Supabase reads
+*Diner page renders real Maison + Aroma data via `public_*` views. Dynamic option groups (Mărime, Gătire, Cantitate, Lapte, Adaos). Allergens row. Kill-switch banner. Romanian chrome via tiny `LocaleProvider`/`translator`. Migration 0003 added anon SELECT grants on base menu tables. Seed rewritten to upsert restaurants + wipe child tables only — preserves owner bindings on re-run.*
+
+---
+
+## Current task: Diner menu v2 — mobile-first redesign + ordering UX essentials
+
+### Why this is happening before sessions / orders
+The current diner page is photography-first marketing chrome on top of an ordering app — wrong shape. On a phone (where 99% of diner traffic lives), the giant per-category `MenuTile` heroes burn half the screen, the configurator is desktop-shaped, and there's no quantity control or cart edit. Diners can't actually order well, which makes everything downstream (sessions, Stripe, KDS) feel premature. Fixing this now is cheap (UI only, no schema/RLS changes) and unblocks confidence in everything that follows.
+
+### Goal
+Replace the current diner UI with a **mobile-first, scannable, fast** ordering experience. Same backend, same data load. Better information density, real quantity controls, an order tray that works, sticky category navigation that doesn't fight the content, and a configurator that doesn't feel like a website modal. Desktop is a graceful expansion — not the design target.
+
+### User role(s) affected
+- **Diner (anon)** — entire interaction redesigned.
+- Staff / dashboard — **not touched** in this spec.
+
+### Pages / routes
+- `/r/[slug]/table/[tableCode]` — same route, fully rebuilt visually.
+- No new routes.
+
+### Data model / API / Supabase / RLS / Stripe impact
+**None.** Same `loadDinerMenu`, same `public_*` views, same anon access.
+
+### The new layout (mobile-first description, top to bottom)
+
+```
+┌──────────────────────────────────────┐  ◀── 56px restaurant header (sticky)
+│ ◆ Maison         Masa T1     [ 🔍 ] │      brand · table · search toggle
+├──────────────────────────────────────┤
+│ Aperitive · Principale · Deserturi…  │  ◀── 44px category chip rail (sticky,
+│      ─────────                       │      horizontal scroll, active underline)
+├──────────────────────────────────────┤
+│ ┌──┐  Antricot      Alegerea ⋯       │  ◀── compact item row
+│ │░░│  Maturat 30 zile, unt cu        │      80×80 thumb · name+tag · desc · price · +
+│ └──┘  măduvă.            195,00 lei +│
+│ ┌──┐  Biban de mare                  │
+│ │░░│  Fenicul, măsline, lămâie.      │
+│ └──┘                     145,00 lei +│
+│ …                                    │
+├──────────────────────────────────────┤
+│  2 articole · 240,00 lei      [Vezi] │  ◀── floating order bar (fixed bottom)
+└──────────────────────────────────────┘
+```
+
+When an item is already in the cart, the `+` button becomes a `−  1  +` stepper inline on the row. Tapping the thumbnail or item name opens the configurator modal.
+
+**Desktop / tablet** (≥ 768px): same structure, two-up grid of item rows. Above 1280px the row stretches but never grows beyond a comfortable line length; we use a `max-w-grid` constraint. No second hero. No huge whitespace. The Apple-tight Display headlines are reserved for the restaurant header and the configurator's item name — that's it.
+
+### Components — adds, replaces, deletes
+| component | change |
+|---|---|
+| `RestaurantHeader.tsx` | **NEW.** Sticky 56px top bar: brand mark, table badge ("Masa T1"), search icon toggle. Replaces the role the old `GlobalNav` played for diners. Auth-gated `/dashboard` links are gone — irrelevant to a diner. |
+| `CategoryChipRail.tsx` | **NEW.** Horizontal scrollable chip strip below the header. Active chip auto-syncs to the section the diner scrolled to (IntersectionObserver). Tapping a chip smooth-scrolls to that section. |
+| `SearchInput.tsx` | **NEW.** Inline search across `name + description + tag`. Filter is client-side over the already-loaded menu — instant, no extra fetch. Empty result shows "Nimic găsit". |
+| `DietaryFilters.tsx` | **NEW.** Small chip row above the items: `Vegetarian` · `Vegan` · `Fără gluten` · `Fără lactate`. Reads `tag` + `allergens`. Multi-select, OR semantics. |
+| `ItemRow.tsx` | **NEW.** Compact row layout — replaces `ItemCard`. 80px thumbnail (image_url if present, else gradient), name + optional inline tag chip, 2-line description (truncated), price right-aligned, quantity stepper / add button. Same row used on all breakpoints; grid changes column count, not row internals. |
+| `ItemDetail.tsx` | **REWRITTEN.** Bottom sheet on mobile, centered modal at ≥ 768px. Adds quantity stepper at the bottom. Chips are larger touch targets with stable layout (no per-row centering quirks). "Add to order" shows running total. Required groups visibly badged. |
+| `OrderBar.tsx` + tray | **REWRITTEN.** Tray expands to show: each line with quantity stepper, edit (re-opens configurator), remove. Subtotal · VAT 9% · Total breakdown. "Plasează comanda" CTA + the (per-restaurant) min-order ribbon when below. |
+| `CartProvider.tsx` | **EXPANDED.** Lines now have `quantity`. Identical lines (same `itemId` + same `selections`) merge. New API: `setQuantity(index, n)`, `removeAt(index)`, `editAt(index, line)`. Setting `n=0` removes. |
+| `RestaurantFooter.tsx` | **REPLACES** `Footer`. Minimal: support contact + allergen note + © line. No placeholder link columns. |
+| `MenuTile.tsx` | **DELETED.** Per-category hero is gone. Category sections still have a small section heading (centered, smaller, 24px not 40px). |
+| `SubNav.tsx` | **DELETED.** Replaced by `CategoryChipRail`. |
+| `GlobalNav.tsx` | **DELETED.** Replaced by `RestaurantHeader` (diner-specific, no Sign-in button, no /dashboard link). |
+| `AcceptingOrdersBanner.tsx` | unchanged — still shown when `!isAcceptingOrders`. |
+
+### Cart behaviour (clever bits)
+- **Merging.** Adding "Antricot · Mediu rar" twice produces one line with `quantity: 2`, not two lines.
+- **Different selections = different lines.** "Antricot · Mediu rar" and "Antricot · Bine făcut" are two lines.
+- **Stepper UX.** On the row: `+` if not in cart; `−  N  +` if in cart with quantity N. On `−` at quantity 1, removes the line.
+- **Edit from tray.** Tapping a line opens the configurator pre-filled with that line's selections; "Save" replaces the line.
+- **Persistence.** Cart lives in `sessionStorage` keyed by `restaurant_id + tableCode`. Survives accidental refresh, not cross-table.
+
+### Search + filters (clever bits)
+- **Diacritic-insensitive** match. Searching "papanas" finds "Papanași". (`String.normalize('NFKD').replace(/\p{Diacritic}/gu, '')` on both sides.)
+- **Per-category filter highlight.** When the diner has a search query / dietary filter active, category chips fade out the ones with zero matches.
+- **No empty categories rendered.** If filtered to zero results in a section, the section header is suppressed.
+
+### Responsive breakpoints
+- `< 640px` (mobile): single column item list, bottom-sheet configurator, full-width order bar.
+- `640–1023px` (tablet): two columns, bottom-sheet configurator still (it's better on touch).
+- `≥ 1024px` (desktop): two columns inside a max-width container, configurator becomes a centered modal.
+- Sticky elements stack: header (56) + chip rail (44) + (optional) search bar (52) = max 152px of sticky chrome.
+
+### Performance / a11y
+- IntersectionObserver for active-category sync — no scroll listener.
+- All buttons keyboard-focusable; visible focus ring (`outline: 2px solid #0071e3`).
+- Configurator traps focus while open, returns focus to the opening row on close.
+- Sticky elements have `prefers-reduced-motion` respect (no smooth scroll for those users).
+- All copy still passes through `t()`.
+- `Image` placeholder: still gradient until photography lands. When `item.imageUrl` is set, we use `next/image` with `sizes` hints.
+
+### What is NOT in this spec
+- Real food photography (`image_url` support is wired, but uploading photos = future Dashboard CRUD spec).
+- Order placement / "Plasează comanda" still does nothing (next spec — table sessions + order action).
+- Stripe.
+- KDS.
+- Dashboard redesign (dashboard is staff-facing, separate aesthetic, untouched).
+
+### Edge cases
+- Empty menu (`is_published` but no categories yet) → "Meniul vine în curând." + restaurant header still renders.
+- Search yields nothing → "Nimic găsit. Resetează filtrele." with a clear-all button.
+- Item in cart becomes unavailable mid-session (mock for now; real path lands with orders) → on next mount the tray shows a small "indisponibil" hint and disables the line.
+- Configurator's required group not chosen → CTA is disabled; tap shows the missing group name.
+- Min-order not met → CTA disabled, ribbon "Minim 15,00 lei pentru a comanda".
+- Cart restored from sessionStorage but server-side menu has changed (e.g. an item was deleted) → silently drop unknown line IDs, keep the rest.
+- Stuck network → existing `error.tsx` still catches the load failure.
+
+### File plan
+```
+app/r/[slug]/table/[tableCode]/
+  DinerMenu.tsx                       ← REWRITTEN — orchestrates new layout
+  page.tsx                            ← unchanged (loader is fine)
+  error.tsx                           ← unchanged
+components/menu/
+  RestaurantHeader.tsx                ← NEW
+  CategoryChipRail.tsx                ← NEW
+  SearchInput.tsx                     ← NEW
+  DietaryFilters.tsx                  ← NEW
+  ItemRow.tsx                         ← NEW (replaces ItemCard.tsx)
+  ItemDetail.tsx                      ← REWRITTEN
+  OrderBar.tsx                        ← REWRITTEN (tray subtotal/VAT/total + stepper)
+  CartProvider.tsx                    ← EXPANDED (merge, quantity, edit)
+  RestaurantFooter.tsx                ← NEW (replaces Footer.tsx)
+  AcceptingOrdersBanner.tsx           ← unchanged
+  LocaleProvider.tsx                  ← unchanged
+  ItemCard.tsx                        ← DELETED
+  MenuTile.tsx                        ← DELETED
+  SubNav.tsx                          ← DELETED
+  GlobalNav.tsx                       ← DELETED
+  Footer.tsx                          ← DELETED
+lib/menu/i18n.ts                      ← + new strings (search, filters, vat, subtotal, etc.)
+```
+
+### Done criteria
+- `/r/maison/table/T1` on a real phone (or 360×800 DevTools) shows: compact header, sticky chip rail with all 4 categories, scannable item rows with thumbnails and "+" buttons, prices in `lei`. Scrolling auto-updates the active chip. Tapping a chip jumps smoothly.
+- Tap `+` on Espresso → row shows `−  1  +`; tap `+` again → `−  2  +`. Order bar shows `2 articole · 24,00 lei`.
+- Tap an item with options (Antricot) → bottom sheet with `Gătire` chips, default `Mediu rar` selected, quantity stepper, "Adaugă în comandă · 195,00 lei". Switch to `Bine făcut` and add → new line. Switch back to `Mediu rar` and add → quantity goes to 2 on the existing line.
+- Open order tray → see each line with stepper + remove, subtotal · VAT 9% · total.
+- Type "papanas" in search → only "Papanași" remains.
+- Toggle "Vegetarian" filter → only items with tag matching show.
+- Resize browser from 1440 → 360 → no horizontal scroll, no layout breakage.
+- `npm run typecheck` and `npm run build` green.
+- Cart persists across page refresh (same table) and resets across tables.
+
+### File-level acceptance details
+- Every new component has a one-line top comment explaining its role.
+- No emoji in UI strings.
+- All visible strings go through `t()`.
+- All prices go through `formatPrice()`.
+- No hardcoded colors — only Tailwind tokens defined in `tailwind.config.ts`.
+
+### Step-by-step runbook
+| # | Who | Step |
+|---|---|---|
+| 1 | **You** | Approve or push back. |
+| 2 | Me | Build everything in the file plan; `npm run typecheck` + `npm run build` green; smoke-test at three viewport widths. |
+| 3 | **You** | Visit `/r/maison/table/T1` on your phone (or DevTools mobile mode). Try adding items, opening the configurator, toggling filters, searching, scrolling between categories. |
+| 4 | Me | Fix anything you flag, then move to **table session lifecycle** so "Plasează comanda" actually does something. |
+
+### Awaiting approval
+Reply **"approved"** or tell me what to change. Specific calls I made that you might want to flip:
+- **Cart persistence** — `sessionStorage` (survives refresh, not browser close). Alternative: `localStorage` (survives close too). Default: sessionStorage — feels right for a single sitting.
+- **Search trigger** — toggled via a 🔍 icon in the header, not always-visible. Default: toggle to save space.
+- **Dietary filters set** — `Vegetarian` · `Vegan` · `Fără gluten` · `Fără lactate`. Anything you'd add (e.g. "Picant", "Pește")? Tell me and I'll wire it.
+- **`+` action without options** — adds 1 instantly, no modal. Items WITH options always open the configurator first. Default behavior — say if you want all items to open the configurator (slower but more deliberate).

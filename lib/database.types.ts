@@ -1,4 +1,4 @@
-﻿export type Json =
+export type Json =
   | string
   | number
   | boolean
@@ -11,6 +11,31 @@ export type Database = {
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
     PostgrestVersion: "14.5"
+  }
+  graphql_public: {
+    Tables: {
+      [_ in never]: never
+    }
+    Views: {
+      [_ in never]: never
+    }
+    Functions: {
+      graphql: {
+        Args: {
+          extensions?: Json
+          operationName?: string
+          query?: string
+          variables?: Json
+        }
+        Returns: Json
+      }
+    }
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
   }
   public: {
     Tables: {
@@ -907,6 +932,8 @@ export type Database = {
       }
       public_restaurants: {
         Row: {
+          accepts_card: boolean | null
+          accepts_cash: boolean | null
           address: string | null
           brand_mark: string | null
           business_hours: Json | null
@@ -915,15 +942,20 @@ export type Database = {
           id: string | null
           is_accepting_orders: boolean | null
           locale: string | null
+          min_order_bani: number | null
           name: string | null
+          service_charge_bps: number | null
           session_mode: Database["public"]["Enums"]["session_mode"] | null
           slug: string | null
           support_email: string | null
           support_phone: string | null
+          tax_rate_bps: number | null
           theme_overrides: Json | null
           timezone: string | null
         }
         Insert: {
+          accepts_card?: boolean | null
+          accepts_cash?: boolean | null
           address?: string | null
           brand_mark?: string | null
           business_hours?: Json | null
@@ -932,15 +964,20 @@ export type Database = {
           id?: string | null
           is_accepting_orders?: boolean | null
           locale?: string | null
+          min_order_bani?: number | null
           name?: string | null
+          service_charge_bps?: number | null
           session_mode?: Database["public"]["Enums"]["session_mode"] | null
           slug?: string | null
           support_email?: string | null
           support_phone?: string | null
+          tax_rate_bps?: number | null
           theme_overrides?: Json | null
           timezone?: string | null
         }
         Update: {
+          accepts_card?: boolean | null
+          accepts_cash?: boolean | null
           address?: string | null
           brand_mark?: string | null
           business_hours?: Json | null
@@ -949,11 +986,14 @@ export type Database = {
           id?: string | null
           is_accepting_orders?: boolean | null
           locale?: string | null
+          min_order_bani?: number | null
           name?: string | null
+          service_charge_bps?: number | null
           session_mode?: Database["public"]["Enums"]["session_mode"] | null
           slug?: string | null
           support_email?: string | null
           support_phone?: string | null
+          tax_rate_bps?: number | null
           theme_overrides?: Json | null
           timezone?: string | null
         }
@@ -1109,6 +1149,9 @@ export type CompositeTypes<
     : never
 
 export const Constants = {
+  graphql_public: {
+    Enums: {},
+  },
   public: {
     Enums: {
       member_role: ["owner", "manager", "waiter", "kitchen", "bar"],

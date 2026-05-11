@@ -1,126 +1,275 @@
 "use client";
 
+// Item configurator. Bottom sheet on mobile, centered modal on desktop.
+// Drives off `item.options` (no hardcoded groups). Supports either adding
+// a new line or editing an existing one (when `editingIndex` is set).
+
 import { useState } from "react";
-import { X } from "lucide-react";
-import type { MenuItem } from "@/lib/mock-menu";
-import { useCart, type CartLine } from "./CartProvider";
+import { Plus, Minus, X } from "lucide-react";
+import type { Item, ItemOption } from "@/lib/menu/types";
+import { useCart, type CartLine, type CartSelection } from "./CartProvider";
+import { useLocale } from "./LocaleProvider";
 
 type Props = {
-  item: MenuItem | null;
+  item: Item | null;
+  editingIndex: number | null;
+  // For edit mode, the original line drives the initial selection + quantity.
+  initialLine: CartLine | null;
   onClose: () => void;
 };
 
-const SIZES: { id: CartLine["size"]; label: string; extra: number }[] = [
-  { id: "regular", label: "Regular", extra: 0 },
-  { id: "large", label: "Large", extra: 4 },
-  { id: "family", label: "Family", extra: 14 },
-];
+function initialSingle(group: ItemOption): string | null {
+  if (group.choices.length === 0) return null;
+  const def = group.choices.find((c) => c.isDefault);
+  if (def) return def.id;
+  return group.isRequired ? group.choices[0].id : null;
+}
 
-const EXTRAS: { id: string; label: string; extra: number }[] = [
-  { id: "extra-cheese", label: "Extra cheese", extra: 2 },
-  { id: "extra-sauce", label: "Extra sauce", extra: 1 },
-  { id: "gf-base", label: "GF base", extra: 3 },
-  { id: "vegan", label: "Vegan", extra: 0 },
-];
+export function ItemDetail({ item, editingIndex, initialLine, onClose }: Props) {
+  const { addOne, replaceAt } = useCart();
+  const { t, formatPrice } = useLocale();
 
-export function ItemDetail({ item, onClose }: Props) {
-  const { add } = useCart();
-  const [size, setSize] = useState<CartLine["size"]>("regular");
-  const [extras, setExtras] = useState<string[]>([]);
+  // Pre-seed selections from initialLine if editing, else from defaults.
+  const seededSingles: Record<string, string | null> = item
+    ? Object.fromEntries(
+        item.options
+          .filter((o) => o.kind === "single")
+          .map((o) => {
+            const fromLine = initialLine?.selections.find(
+              (s) => s.optionId === o.id
+            );
+            return [o.id, fromLine?.choiceId ?? initialSingle(o)];
+          })
+      )
+    : {};
+  const seededMultis: Record<string, string[]> = item
+    ? Object.fromEntries(
+        item.options
+          .filter((o) => o.kind === "multi")
+          .map((o) => [
+            o.id,
+            (initialLine?.selections ?? [])
+              .filter((s) => s.optionId === o.id)
+              .map((s) => s.choiceId),
+          ])
+      )
+    : {};
+
+  const [singles, setSingles] = useState(seededSingles);
+  const [multis, setMultis] = useState(seededMultis);
+  const [quantity, setQuantity] = useState(initialLine?.quantity ?? 1);
 
   if (!item) return null;
 
-  const sizeExtra = SIZES.find((s) => s.id === size)?.extra ?? 0;
-  const extrasTotal = extras.reduce((acc, id) => acc + (EXTRAS.find((e) => e.id === id)?.extra ?? 0), 0);
-  const total = item.price + sizeExtra + extrasTotal;
+  const selections: CartSelection[] = [];
+  let extras = 0;
+  for (const group of item.options) {
+    if (group.kind === "single") {
+      const choiceId = singles[group.id];
+      if (!choiceId) continue;
+      const c = group.choices.find((x) => x.id === choiceId);
+      if (!c) continue;
+      extras += c.priceDeltaBani;
+      selections.push({
+        optionId: group.id,
+        optionName: group.name,
+        choiceId: c.id,
+        choiceLabel: c.label,
+        priceDeltaBani: c.priceDeltaBani,
+      });
+    } else {
+      for (const choiceId of multis[group.id] ?? []) {
+        const c = group.choices.find((x) => x.id === choiceId);
+        if (!c) continue;
+        extras += c.priceDeltaBani;
+        selections.push({
+          optionId: group.id,
+          optionName: group.name,
+          choiceId: c.id,
+          choiceLabel: c.label,
+          priceDeltaBani: c.priceDeltaBani,
+        });
+      }
+    }
+  }
 
-  const toggleExtra = (id: string) =>
-    setExtras((xs) => (xs.includes(id) ? xs.filter((x) => x !== id) : [...xs, id]));
+  const unitPrice = item.priceBani + extras;
+  const total = unitPrice * quantity;
+
+  const missingRequired = item.options.some(
+    (g) => g.kind === "single" && g.isRequired && !singles[g.id]
+  );
+
+  const setSingle = (groupId: string, choiceId: string) =>
+    setSingles((s) => ({ ...s, [groupId]: choiceId }));
+  const toggleMulti = (groupId: string, choiceId: string) =>
+    setMultis((m) => {
+      const cur = m[groupId] ?? [];
+      return {
+        ...m,
+        [groupId]: cur.includes(choiceId)
+          ? cur.filter((x) => x !== choiceId)
+          : [...cur, choiceId],
+      };
+    });
+
+  const isEditing = editingIndex !== null;
 
   const onAdd = () => {
-    add({ itemId: item.id, name: item.name, size, extras, total });
+    if (missingRequired) return;
+    if (isEditing && editingIndex !== null) {
+      replaceAt(editingIndex, {
+        itemId: item.id,
+        name: item.name,
+        unitPriceBani: unitPrice,
+        selections,
+        quantity,
+      });
+    } else {
+      // We can't reuse `addOne` directly because it adds quantity=1. Do
+      // `quantity` additions via the merge logic to stay consistent.
+      for (let i = 0; i < quantity; i++) {
+        addOne({
+          itemId: item.id,
+          name: item.name,
+          unitPriceBani: unitPrice,
+          selections,
+        });
+      }
+    }
     onClose();
   };
 
   return (
     <div
-      className="fixed inset-0 z-[2000] bg-black/40 flex items-end justify-center"
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-[2000] bg-black/40 flex items-end sm:items-center justify-center"
       onClick={onClose}
     >
       <div
-        className="bg-canvas rounded-t-lg w-full max-w-[600px] p-8 flex flex-col gap-5 max-h-[85vh] overflow-y-auto"
+        className="bg-canvas w-full sm:max-w-[560px] sm:rounded-lg rounded-t-lg p-6 sm:p-8 flex flex-col gap-5 max-h-[85vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
-          <h3 className="text-ink">{item.name}</h3>
+          <h3 className="text-ink text-display-md sm:text-display-md leading-tight">
+            {item.name}
+          </h3>
           <button
-            aria-label="Close"
+            aria-label={t("close")}
             onClick={onClose}
-            className="bg-[#d2d2d7]/[0.64] rounded-full w-8 h-8 flex items-center justify-center text-ink shrink-0"
+            className="bg-parchment rounded-full w-9 h-9 flex items-center justify-center text-ink shrink-0"
           >
-            <X size={16} strokeWidth={1.5} />
+            <X size={18} strokeWidth={1.75} />
           </button>
         </div>
+
         <div
-          className="w-full h-[200px] rounded-[14px] shadow-product"
-          style={{ backgroundImage: `linear-gradient(135deg, ${item.imgColors[0]}, ${item.imgColors[1]})` }}
-          aria-hidden
-        />
-        <p className="text-body text-ink">{item.description}</p>
+          className="w-full h-[180px] sm:h-[220px] rounded-md overflow-hidden"
+          style={
+            item.imageUrl
+              ? undefined
+              : {
+                  backgroundImage: `linear-gradient(135deg, ${item.imgColors[0]}, ${item.imgColors[1]})`,
+                }
+          }
+        >
+          {item.imageUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={item.imageUrl}
+              alt=""
+              className="w-full h-full object-cover"
+            />
+          ) : null}
+        </div>
 
-        <div>
-          <div className="text-caption font-semibold text-ink mb-2.5">Size</div>
-          <div className="flex flex-wrap gap-2">
-            {SIZES.map((opt) => {
-              const selected = size === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  onClick={() => setSize(opt.id)}
-                  className={
-                    "rounded-pill px-4 py-2.5 text-caption flex flex-col items-center gap-0.5 " +
-                    (selected ? "border-2 border-focus font-semibold text-ink" : "border border-hairline text-ink")
-                  }
-                >
-                  <span>{opt.label}</span>
-                  {opt.extra > 0 ? <span className="text-[11px] text-ink-muted">+${opt.extra}</span> : null}
-                </button>
-              );
-            })}
+        {item.description ? (
+          <p className="text-body text-ink">{item.description}</p>
+        ) : null}
+
+        {item.allergens.length > 0 ? (
+          <p className="text-caption text-ink-muted">
+            <span className="font-semibold text-ink">{t("contains")}:</span>{" "}
+            {item.allergens.join(", ")}
+          </p>
+        ) : null}
+
+        {item.options.map((group) => (
+          <div key={group.id}>
+            <div className="text-caption font-semibold text-ink mb-2 flex items-center gap-2">
+              <span>{group.name}</span>
+              {group.isRequired ? (
+                <span className="text-[11px] text-ink-muted uppercase tracking-wider">
+                  · {t("required")}
+                </span>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {group.choices.map((c) => {
+                const selected =
+                  group.kind === "single"
+                    ? singles[group.id] === c.id
+                    : (multis[group.id] ?? []).includes(c.id);
+                return (
+                  <button
+                    key={c.id}
+                    onClick={() =>
+                      group.kind === "single"
+                        ? setSingle(group.id, c.id)
+                        : toggleMulti(group.id, c.id)
+                    }
+                    className={
+                      "rounded-pill px-4 py-2 text-caption min-h-[40px] flex items-center gap-1.5 " +
+                      (selected
+                        ? "border-2 border-focus font-semibold text-ink"
+                        : "border border-hairline text-ink hover:bg-parchment")
+                    }
+                  >
+                    <span>{c.label}</span>
+                    {c.priceDeltaBani > 0 ? (
+                      <span className="text-[11px] text-ink-muted">
+                        +{formatPrice(c.priceDeltaBani)}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+
+        <div className="flex items-center justify-between mt-2">
+          <span className="text-caption text-ink-muted">{t("quantity")}</span>
+          <div className="flex items-center bg-parchment rounded-pill h-10 px-1 gap-1">
+            <button
+              aria-label={t("decrease")}
+              onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+              className="w-8 h-8 rounded-full hover:bg-canvas flex items-center justify-center text-ink"
+            >
+              <Minus size={16} strokeWidth={2} />
+            </button>
+            <span className="text-body font-semibold text-ink min-w-[24px] text-center">
+              {quantity}
+            </span>
+            <button
+              aria-label={t("increase")}
+              onClick={() => setQuantity((q) => q + 1)}
+              className="w-8 h-8 rounded-full hover:bg-canvas flex items-center justify-center text-ink"
+            >
+              <Plus size={16} strokeWidth={2} />
+            </button>
           </div>
         </div>
 
-        <div>
-          <div className="text-caption font-semibold text-ink mb-2.5">Extras</div>
-          <div className="flex flex-wrap gap-2">
-            {EXTRAS.map((opt) => {
-              const selected = extras.includes(opt.id);
-              return (
-                <button
-                  key={opt.id}
-                  onClick={() => toggleExtra(opt.id)}
-                  className={
-                    "rounded-pill px-4 py-2.5 text-caption flex flex-col items-center gap-0.5 " +
-                    (selected ? "border-2 border-focus font-semibold text-ink" : "border border-hairline text-ink")
-                  }
-                >
-                  <span>{opt.label}</span>
-                  {opt.extra > 0 ? <span className="text-[11px] text-ink-muted">+${opt.extra}</span> : null}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex justify-between items-center text-body text-ink">
-          <span>Total</span>
-          <strong className="font-semibold">${total.toFixed(2)}</strong>
-        </div>
         <button
           onClick={onAdd}
-          className="bg-action text-white rounded-pill py-3.5 px-7 text-[18px] font-light w-full mt-2"
+          disabled={missingRequired}
+          className="bg-action text-white rounded-pill py-3.5 px-7 text-[18px] font-light w-full mt-2 disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          Add to order · ${total.toFixed(2)}
+          {missingRequired
+            ? t("pick_an_option")
+            : `${isEditing ? t("save_changes") : t("add_to_order")} · ${formatPrice(total)}`}
         </button>
       </div>
     </div>
