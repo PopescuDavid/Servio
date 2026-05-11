@@ -1,25 +1,27 @@
 "use client";
 
-// Sticky compact top bar for the diner menu. Brand mark left, table badge
-// center on desktop / right on mobile, search toggle right. Replaces the
-// old GlobalNav which had Sign-in / bag chrome that doesn't belong on a
-// diner phone.
+// Sticky compact top bar for the diner menu. Brand mark on the left, search
+// toggle on the right. The diner is already seated and the table is encoded
+// in the URL/session, so we don't print the table code here — it's dashboard
+// chrome, not diner chrome.
 
 import { Search, X } from "lucide-react";
 import { useLocale } from "./LocaleProvider";
 
 type Props = {
   brandMark: string;
-  tableCode: string;
   searchOpen: boolean;
   onToggleSearch: () => void;
+  // Right-of-search slot for action buttons (e.g. "Cere nota"). Keeps the
+  // header generic — the diner page composes whatever it wants here.
+  rightSlot?: React.ReactNode;
 };
 
 export function RestaurantHeader({
   brandMark,
-  tableCode,
   searchOpen,
   onToggleSearch,
+  rightSlot,
 }: Props) {
   const { t } = useLocale();
   return (
@@ -28,12 +30,8 @@ export function RestaurantHeader({
         {brandMark}
       </div>
       <div className="ml-auto flex items-center gap-2">
-        <span className="text-caption text-ink-muted whitespace-nowrap">
-          {t("table_label")}{" "}
-          <span className="text-ink font-semibold">{tableCode}</span>
-        </span>
         <button
-          aria-label={searchOpen ? t("close") : t("search_placeholder")}
+          aria-label={searchOpen ? t("close") : t("open_search")}
           onClick={onToggleSearch}
           className="rounded-full w-9 h-9 flex items-center justify-center text-ink hover:bg-parchment"
         >
@@ -43,6 +41,7 @@ export function RestaurantHeader({
             <Search size={18} strokeWidth={1.75} />
           )}
         </button>
+        {rightSlot}
       </div>
     </header>
   );

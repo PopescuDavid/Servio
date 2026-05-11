@@ -1,0 +1,46 @@
+import { redirect } from "next/navigation";
+
+import { FloorLive } from "@/components/staff/FloorLive";
+import { PushSetup } from "@/components/staff/PushSetup";
+import { getActiveMembership } from "@/lib/auth/current";
+import {
+  listActiveNotifications,
+  listTablesWithPending,
+} from "@/lib/staff/notifications";
+
+export const dynamic = "force-dynamic";
+
+const FLOOR_ROLES = new Set(["owner", "manager", "waiter"]);
+
+export default async function FloorPage() {
+  const active = await getActiveMembership();
+  if (!active) redirect("/dashboard/no-access");
+  if (!FLOOR_ROLES.has(active.role)) redirect("/dashboard");
+
+  const [notifications, tables] = await Promise.all([
+    listActiveNotifications(active.restaurant_id),
+    listTablesWithPending(active.restaurant_id),
+  ]);
+
+  return (
+    <div className="min-h-[calc(100vh-44px)] flex flex-col">
+      <div className="px-4 sm:px-6 pt-5 pb-3 border-b border-white/10 flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-fine uppercase tracking-wider text-white/50">
+            Sala
+          </p>
+          <h2 className="text-tagline font-display font-semibold mt-0.5 truncate">
+            {active.restaurant.name}
+          </h2>
+        </div>
+        <PushSetup />
+      </div>
+
+      <FloorLive
+        restaurantId={active.restaurant_id}
+        initialNotifications={notifications}
+        initialTables={tables}
+      />
+    </div>
+  );
+}

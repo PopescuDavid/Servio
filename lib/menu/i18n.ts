@@ -44,6 +44,9 @@ const STRINGS = {
     close: "Închide",
     quantity: "Cantitate",
     add_more: "Mai adaugă",
+    open_search: "Caută",
+    empty_results: "Nimic găsit.",
+    reset_filters: "Resetează filtrele",
   },
   "en-US": {
     order_now: "Order now",
@@ -85,6 +88,9 @@ const STRINGS = {
     close: "Close",
     quantity: "Quantity",
     add_more: "Add more",
+    open_search: "Search",
+    empty_results: "Nothing found.",
+    reset_filters: "Clear filters",
   },
 } as const;
 

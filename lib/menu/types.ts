@@ -35,6 +35,10 @@ export type Item = {
   imageUrl: string | null;
   imgColors: [string, string];
   allergens: string[];
+  // Portion: an item is either food (grams) or drink (ml). DB CHECK forbids
+  // both being set, so the UI never has to disambiguate.
+  weightGrams: number | null;
+  volumeMl: number | null;
   options: ItemOption[];
 };
 
@@ -66,5 +70,8 @@ export type Restaurant = {
   supportPhone: string | null;
   address: string | null;
   city: string | null;
+  // Monotonic counter bumped by DB triggers on every menu mutation. The
+  // diner client uses this as a realtime "did the menu change?" signal.
+  menuVersion: number;
   categories: Category[];
 };

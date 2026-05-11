@@ -810,3 +810,329 @@ Reply **"approved"** or tell me what to change. Specific calls I made that you m
 - **Search trigger** — toggled via a 🔍 icon in the header, not always-visible. Default: toggle to save space.
 - **Dietary filters set** — `Vegetarian` · `Vegan` · `Fără gluten` · `Fără lactate`. Anything you'd add (e.g. "Picant", "Pește")? Tell me and I'll wire it.
 - **`+` action without options** — adds 1 instantly, no modal. Items WITH options always open the configurator first. Default behavior — say if you want all items to open the configurator (slower but more deliberate).
+
+---
+
+## Current task: Portion (weight/volume) on items + menu audit pass
+
+### Feature goal
+- Show **gramaj** for food (e.g. `220 g`, `1,2 kg`) and **capacity** for drinks (e.g. `250 ml`, `0,5 l`) so the diner sees exactly what they get. Reduces order mistakes and improves trust.
+- Show allergens on the item-detail sheet (already in the DB; just surface clearly).
+- Drop the table-code badge from the diner header — the table is encoded in the URL/session and the diner already knows where they're sitting; printing "Masa T1" on the bar is dashboard chrome, not diner chrome.
+- Sweep the diner menu for UI + functional bugs found in this pass.
+
+### User role affected
+- **Diner** — sees richer item info (portion + allergens) and a less cluttered header.
+- **Owner/manager** — will eventually edit `weight_grams` / `volume_ml` from the dashboard (separate spec; for v1 we set values via SQL/seed).
+
+### Pages/routes affected
+- `/r/[slug]/table/[tableCode]` and every component under `components/menu/*`.
+
+### Data model changes (migration `0005_item_portion.sql`)
+- `items.weight_grams  integer null` — for food. Must be `> 0` if set. Sane upper bound `<= 100000` (100 kg) to catch typos.
+- `items.volume_ml     integer null` — for drinks. Must be `> 0` if set. Sane upper bound `<= 50000` (50 L).
+- `check (weight_grams is null or volume_ml is null)` — an item is *either* food *or* drink; never both (a "1 burger + 0.5 L cola" combo would model two items).
+- Extend `public.public_items` view to expose both columns. Anon already has SELECT on the base table (per `0003_anon_menu_grants.sql`), so no extra grant work — the policy is unchanged.
+- Multi-tenant safety: columns are on `items`, which already carries `restaurant_id` + tenant-match trigger from `0001_init.sql`. No new policies needed. RLS unchanged.
+
+### API/server actions needed
+- None for this pass. Read-only surfacing through the existing `loadDinerMenu()` path.
+
+### Supabase/RLS impact
+- Migration adds two nullable columns and a CHECK constraint. RLS policies and grants unchanged.
+- `public.public_items` view extended with the two new columns (SECURITY INVOKER preserved).
+
+### Stripe/payment impact
+- None.
+
+### Security rules
+- Both columns are public information (printed on Romanian menus by law for many categories) — no leak risk.
+- Server is authoritative on pricing; portion is display-only and *never* trusted from the client.
+
+### Audit findings & fixes (bundled with this change)
+1. **Table number in header** — removed per user request. `RestaurantHeader` no longer takes `tableCode`.
+2. **Category section IDs were slugified from `c.name`** — two categories with similar names could collide (a real risk once multi-tenant seed data grows). Switched to `c.id` (UUID) so collisions are impossible.
+3. **`CategoryChipRail` re-subscribed the IntersectionObserver on every render** because `sectionIds` was a fresh array each render. Memoized `chips` / `sectionIds` in `DinerMenu` so identity is stable across renders that don't change the menu shape.
+4. **Wrong-chip-highlight on tap** — already fixed in the previous turn (sticky-chrome offset + IO suppression during programmatic scroll).
+5. **`AcceptingOrdersBanner` was `sticky top-nav`** (44px) but the actual header is 56px tall — banner sat half-behind the header. Re-anchored as a non-sticky ribbon placed *above* the sticky header so it sits at the page top, not in stacking-context limbo. Z-order simplified.
+6. **`EmptyMenu` / `EmptyResults` strings were hard-coded** (Romanian only). Both now route through `t()` so English-locale restaurants get English copy.
+7. **`ItemRow` had dead `totalQty` placeholder line** — removed.
+8. **`loadDinerMenu` queried `public_item_option_choices` without scoping by `item_option_id`** — over-fetch (RLS still keeps it tenant-safe, but pulled choices from every published restaurant). Scoped by the option ids we just resolved.
+9. **Search button `aria-label`** said "Caută în meniu…" (the placeholder) when search was *closed* — confusing for screen readers. Now uses dedicated `open_search` / `close` keys.
+
+### Edge cases
+- Item with both `weight_grams` and `volume_ml` set → DB CHECK rejects. UI never has to handle this state.
+- Item with neither set → portion line is simply not rendered. Nothing breaks.
+- `weight_grams >= 1000` is displayed as `kg` (1 decimal); `< 1000` as `g` (integer). `volume_ml >= 1000` as `l` (1 decimal); `< 1000` as `ml` (integer). Romanian decimal separator.
+- Search index does NOT include portion — the diner is not going to type "220g". Keeping the haystack lean.
+- Allergens already render on the detail sheet ("Conține: gluten, lactate") — unchanged here.
+
+### Done criteria
+- `npm run build` green.
+- Migration applies cleanly on local Supabase (`supabase db reset`). New columns visible via `\d public.items` and via `select … from public.public_items`.
+- An item with `weight_grams = 220` shows `220 g` under its description on the row and inside the detail sheet.
+- An item with `volume_ml = 500` shows `500 ml`; one with `volume_ml = 1500` shows `1,5 l`.
+- An item with neither shows no portion line.
+- Diner header no longer shows `Masa <code>` next to the search icon.
+- Tapping any category chip lands the user *inside* that section under the sticky chrome, and the same chip stays highlighted after the smooth scroll settles.
+
+### Out of scope (next pass)
+- Dashboard editor for `weight_grams` / `volume_ml`.
+- Structured `is_vegan` / `is_vegetarian` flags (current implementation still uses the free-text `tag` column — fine for v1).
+- "Plasează comanda" wiring — still a no-op button by design; comes with the table-session-lifecycle spec.
+
+---
+
+## Current task: Owner dashboard — menu CRUD + analytics overview
+
+### Goal
+Give the restaurant owner (and manager) a simple, fast, mobile-respectful dashboard to (a) add/edit/delete menu items and (b) see what's selling, what isn't, and how revenue is trending. No fluff — three KPI cards, one chart, one top/bottom list, one menu-management page. That's it.
+
+### Feature → business goal mapping
+- Add/edit menu items → "Increase restaurant revenue" + "Improve operational control" (owner doesn't need a developer to add a product).
+- Toggle item availability → "Reduce order mistakes" (sold-out items hidden instantly from the diner menu).
+- Top sellers → "Increase revenue" (double down on what works, promote it).
+- Bottom sellers → "Increase revenue" / "Reduce waste" (cut dead weight; rework or remove).
+- Profit per item → "Increase revenue" (find low-margin best-sellers, raise prices or cut cost).
+- 14-day revenue chart → "Improve operational control" (catch dips early).
+
+### User role(s) affected
+- `owner`, `manager` → full read + write on the dashboard and menu pages.
+- `waiter`, `kitchen`, `bar` → can read overview KPIs/charts but **cannot reach `/dashboard/menu/*`** (server-side guard redirects to `/dashboard`). RLS would already block their writes; UI just hides the surface.
+- Anon / wrong-tenant users → middleware sends them to `/sign-in` or `/dashboard/no-access` exactly as today.
+
+### Pages / routes
+- `/dashboard` — rewrite: overview with KPIs + 14-day sales chart + top/bottom 5 items.
+- `/dashboard/menu` — list items grouped by category; toggle availability; row links to edit.
+- `/dashboard/menu/new` — add item form (owner/manager only).
+- `/dashboard/menu/[id]` — edit item form (owner/manager only); delete here too.
+
+### Data model changes
+- Migration `0006_item_cost.sql`:
+  - `items.cost_bani integer null` — owner-internal cost-of-goods. Used for margin/profit computations.
+  - CHECK `cost_bani is null or (0 <= cost_bani <= 10_000_000)`. Bound prevents 6-digit-RON typos.
+  - **Not** added to `public_items` view — diners never see cost.
+- No new tables. No new enums. No RLS changes (existing `items_write_owner_manager` policy already covers writes).
+
+### API / server actions
+All in `lib/dashboard/actions.ts`, all `"use server"`:
+- `createItem(formData)` — owner/manager only. Validates name/price/category. Insert.
+- `updateItem(formData)` — owner/manager only. Re-validates tenancy (item.restaurant_id must equal active membership).
+- `deleteItem(formData)` — owner/manager only. Hard delete; relies on FK `on delete set null` from `order_items.item_id` (so order history survives).
+- `toggleItemAvailability(formData)` — owner/manager only. Single-column update.
+
+Each action calls `revalidatePath` on the affected dashboard route and uses `redirect()` for navigation. Every action re-fetches the active membership server-side rather than trusting form fields — the form's `restaurant_id` is treated as advisory; the server re-derives it from the cookie.
+
+### Analytics queries (server-only, `lib/dashboard/analytics.ts`)
+All scoped by `restaurant_id` (active membership). Empty-state safe (zero orders → zero KPIs, no crashes).
+- **`getKpis(restaurantId, tz)`** — today vs yesterday: revenue, order count, AOV. Filters orders by `paid_at >= today_local` (interpreted in the restaurant's timezone).
+- **`getDailyRevenue(restaurantId, tz, days=14)`** — array of `{day:'YYYY-MM-DD', revenue_bani, order_count}`. Used by the SVG line chart.
+- **`getTopBottomItems(restaurantId, days=30, limit=5)`** — joins `order_items` by `item_id` (NULL `item_id` rows excluded — those are items deleted post-order; their revenue still counted in totals but they don't appear in top/bottom). Returns `{top: [...], bottom: [...]}`. Both lists carry `units_sold`, `revenue_bani`, `profit_bani` (NULL if cost unknown).
+
+Excludes `status in ('cancelled','refunded')` everywhere — only paid/preparing/ready/served orders count toward revenue.
+
+### Supabase / RLS impact
+- New column gated by existing `items` SELECT and write policies. Members can read; owner/manager can write. Anon never sees `cost_bani` (not in the view).
+- All analytics queries run as the **authenticated** Supabase client (cookie-bound). RLS handles tenant isolation automatically.
+
+### Stripe / payment impact
+None.
+
+### Security rules
+- Every `/dashboard/menu/*` page does a server-side `getActiveMembership()` check AND a role-allowlist check (`['owner','manager']`). Failing either redirects.
+- Every server action does the same role check before issuing SQL. Defense in depth: the RLS policy would already block, but we want a clean redirect and `app.audit()` row, not a Postgres error.
+- Form `restaurant_id` is treated as untrusted — server re-derives it from the cookie and rejects mismatches.
+- Items deleted via the dashboard cascade-keep order history: `order_items.item_id` is `on delete set null`, so analytics on past orders survive item deletion (using `name_snapshot`).
+- Owner-only `cost_bani` is not in any anon-facing view; checked by grep before merge.
+
+### Edge cases
+- Zero orders ever → KPIs render as `—`, chart shows a flat zero baseline with a "No data yet" hint, top/bottom lists show an empty state.
+- Currency mismatch (restaurant changes currency) → blocked by existing trigger; not reachable from here.
+- Item created with `cost_bani = null` → profit columns render `—` instead of `0`.
+- Member is `waiter` / `kitchen` / `bar` and types `/dashboard/menu` manually → redirected to `/dashboard` (no flash, no client-side gate).
+- Two managers edit the same item simultaneously → last write wins. No optimistic locking in v1; updated_at is informational only.
+- `name_snapshot` on order_items means item rename doesn't retroactively rename history. Top/bottom rendering shows the **current** item name (via `items.name`) for clarity, falling back to `name_snapshot` if the item was deleted.
+
+### Done criteria
+- `npm run build` green.
+- Authenticated owner of `maison` sees `/dashboard` with: today's revenue / orders / AOV KPI cards; 14-day chart; top/bottom 5 lists.
+- `/dashboard/menu` lists all items grouped by category. Toggle availability with one click.
+- "Add item" creates a new row in `items` for the active restaurant; redirects back to the list.
+- "Edit item" updates name/price/cost/description/availability/category.
+- "Delete item" removes the row; order history (if any) is preserved (FK `set null`).
+- Signed in as a `waiter`/`kitchen`/`bar` member, `/dashboard/menu` redirects to `/dashboard`. Action calls return early with no SQL.
+- Signed-out user on any `/dashboard/*` path is bounced to `/sign-in` by existing middleware.
+- All pages render acceptably on a 375px-wide phone (single-column layout, no horizontal scroll).
+
+### Out of scope (next pass)
+- Category CRUD UI — owners must seed categories via SQL for now; can be ticked off once the menu CRUD is solid.
+- Image upload (Supabase Storage) — items still take an image URL string; uploader is its own spec.
+- Time-range picker on analytics (last 7 / 30 / 90 days) — fixed 14d + 30d for now.
+- Profit-margin sort / filter on the menu list.
+- CSV export.
+- Realtime updates on the overview — Server-Component fetch is fresh-on-navigation, which is fine for now.
+
+---
+
+## Current task: Real-time diner menu sync + per-item images
+
+### Feature goal
+1. **Realtime menu sync** — when the owner toggles `is_available`, edits, deletes, or adds an item from the dashboard, every diner with the menu open sees the change within ~1 second, with no page refresh. Reduces order mistakes and keeps price/description in sync with what the diner will be charged.
+2. **Per-item images** — owner can upload a photo per item from the dashboard. Image lives in Supabase Storage, scoped to the restaurant. The diner already renders `image_url` if present.
+
+### User role affected
+- **Diner** — passive beneficiary.
+- **Owner / manager** — gets upload UI in `MenuItemForm`; existing edit/toggle flows trigger realtime broadcasts.
+
+### Pages/routes affected
+- `/r/[slug]/table/[tableCode]` (adds realtime subscription)
+- `/dashboard/menu/new` and `/dashboard/menu/[id]` (image field)
+- `components/menu/*`, `components/dashboard/MenuItemForm.tsx`, `lib/dashboard/actions.ts`, `lib/menu/load.ts`
+
+### Data model changes
+- `0008_menu_realtime.sql`:
+  - `restaurants.menu_version bigint not null default 0`.
+  - `app.bump_menu_version(p_restaurant_id uuid)` — SECURITY DEFINER bumper.
+  - `app.t_bump_menu_version()` trigger fn — reads new/old restaurant_id, calls bumper.
+  - AFTER INSERT/UPDATE/DELETE triggers on items, categories, item_options, item_option_choices.
+  - Add `public.restaurants` to `supabase_realtime` publication.
+- `0009_menu_images_storage.sql`:
+  - `menu-images` bucket (public, 5 MiB cap).
+  - 4 RLS policies on `storage.objects` for that bucket: SELECT for anon+auth, INSERT/UPDATE/DELETE for auth where first path segment is a restaurant the user owns/manages.
+
+### Why bump a counter instead of subscribing to items/categories directly
+- Anon SELECT policy on `items` requires `is_available = true`. When the owner sets it false, Realtime drops the event for anon (post-row fails RLS). Subscribing to `restaurants` (always anon-visible when `is_published = true`) avoids this.
+- 1 channel, 1 refetch path. `router.refresh()` re-runs the server component → reuses `loadDinerMenu`.
+
+### API/server actions needed
+- `uploadItemImage(formData)` — owner/manager. ≤ 5 MB; MIME jpeg/png/webp; uploads to `menu-images/<restaurant_id>/<item_id>/<random>.<ext>`; writes URL to `items.image_url`; best-effort deletes prior object.
+- `clearItemImage(formData)` — owner/manager. Deletes storage object + nulls `image_url`.
+- `createItem` / `updateItem` extended to handle optional `image` File + `image_remove` flag.
+
+### Supabase/RLS impact
+- Realtime: `restaurants` joined into `supabase_realtime`. Anon policy unchanged.
+- Storage: 4 RLS policies on `storage.objects` bucket-scoped. Path-prefix check enforces tenancy.
+- Base-table RLS unchanged. Triggers are SECURITY DEFINER.
+
+### Stripe/payment impact
+- None.
+
+### Security rules
+- Anon realtime channel. RLS gates events.
+- Image uploads tenant-scoped at three layers: server-action role check, server-side restaurant_id injection, storage RLS path-prefix re-check.
+- Size + MIME validated before storage call.
+- Random suffix in path prevents URL enumeration.
+
+### Edge cases
+- Owner mid-edit while diner refreshes — dashboard not subscribed, unaffected.
+- Configurator open when item deleted — stale sheet stays until dismissed; hard-close on missing id is a follow-up.
+- Cart contains a just-disabled/deleted item — line stays; order-placement spec will surface "no longer available".
+- Realtime WS unavailable — page degrades to current refresh behavior.
+- Image upload fails after item create — item still created; owner retries.
+- Replacing an image — old deleted after new saved; delete failure logged, not blocking.
+
+### Done criteria
+- Side-by-side `/r/maison/table/T1` + `/dashboard/menu`: toggle Activ → diner reflects within ~2 s, no refresh.
+- JPEG upload → appears on diner row + detail sheet. Replace works.
+- 10 MB rejected.
+- Cross-tenant upload blocked by storage RLS.
+- `npm run build` green.
+
+### Out of scope (next pass)
+- Image transforms / resize / WebP conversion.
+- Bulk reorder / category CRUD.
+- Orphan-image cleanup job.
+- Optimistic UI on the dashboard.
+
+---
+
+## Current task: Diner "Cere nota" + waiter floor UI + Web Push
+
+### Goal
+Close the loop between diner and staff. Diner taps a single button in the menu header → waiter receives it on the floor view within ~500ms, plus a real OS push (vibration + lock-screen notification) even if their browser is closed and the phone is in their pocket. First waiter to claim wins; the others see it taken.
+
+### Feature → business goal mapping
+- "Cere nota" → reduces waiter chase-down (saves 2-3 min/table), speeds up turnover. "Reduce staff workload" + "Speed up ordering/payment".
+- Live floor view with first-claim → prevents two waiters going to the same table. "Reduce mistakes".
+- OS push when app closed → notification still lands even if waiter pocketed the phone. The actual functional unlock that makes this not a toy.
+- Audit trail (`claimed_by`, `resolved_by`) → per-waiter analytics for tips and shift performance later. "Operational control".
+
+### User role(s) affected
+- **Anon (diner)** — public, posts `requestCheck` through a service-role server action. No write access to the `notifications` table directly.
+- **`owner` / `manager` / `waiter`** — read + claim + resolve notifications on `/dashboard/floor`. Register their device for push.
+- **`kitchen` / `bar`** — kept out of the floor view (kitchen alerts are a separate channel; not in scope here).
+- **Waiter default landing** — `/dashboard` redirects waiters to `/dashboard/floor`.
+
+### Pages / routes
+- `/r/[slug]/table/[tableCode]` — adds the "Cere nota" button into the sticky diner header.
+- `/dashboard/floor` — new. Full-bleed dark UI, mobile-first. Live notification feed + floor plan tiles.
+- `/dashboard` — redirects role=waiter → `/dashboard/floor`.
+- Top bar: shows `Sala` link for owner/manager/waiter; hides `Overview` for waiter.
+
+### Data model changes
+Migration `0007_notifications_and_push.sql`:
+- New enums: `notification_type` (`check_requested`, `help_requested`, `order_placed`), `notification_status` (`pending`, `claimed`, `resolved`).
+- New table `notifications` — restaurant_id, table_id, optional table_session_id, type, status, payload jsonb, claimed_by/at, resolved_by/at. Tenant-match trigger + status-consistency CHECKs.
+- New table `push_subscriptions` — user_id, restaurant_id, endpoint (unique), p256dh, auth, user_agent, last_used_at.
+- Partial unique index on `notifications(table_id, type) WHERE status='pending'` — throttles spam-tap; one pending alert per table per type at a time.
+- `notifications` added to `supabase_realtime` publication for live floor updates.
+- RLS: notifications read by any member; insert/update by owner/manager/waiter. push_subscriptions visible only to its owner.
+
+### API / server actions
+All in `lib/staff/actions.ts`:
+- **`requestCheck(formData)`** — DINER (anon). Validates slug → `public_restaurants`, then resolves table by `(restaurant_id, code)`. Resolves optional active session. Inserts notification through the admin client. Throttles via the partial unique index, returning `{ ok:true, duplicate:true }` on conflict. Fires Web Push fan-out (best-effort, never blocks).
+- **`claimNotification(formData)`** — STAFF. Update-with-where-status='pending' for atomic first-claim. Returns `ok:false` if someone already took it.
+- **`resolveNotification(formData)`** — STAFF. Sets status=resolved + resolved_at; auto-claims if not yet claimed.
+- **`savePushSubscription(formData)`** — STAFF. Upsert on `endpoint` (admin client, to handle device-switched-user rebinding cleanly).
+- **`removePushSubscription(formData)`** — STAFF. Drops the subscription for the current device.
+
+### Web Push pipeline
+- `public/sw.js` — service worker. Handles `push` and `notificationclick` events; deep-links to `/dashboard/floor`. Re-renotifies via `tag` so the lock-screen doesn't stack duplicates for the same table.
+- `public/manifest.webmanifest` — PWA manifest (start_url=`/dashboard/floor`, display=standalone). Icons left empty for v1 — push works without them; PWA "Install" button needs them to light up (follow-up).
+- `lib/staff/push.ts` — server-only `sendPushToRestaurant(restaurantId, payload)`. Loads all subs for the restaurant, sends VAPID-signed pushes in parallel, prunes endpoints that return 404/410.
+- VAPID keys in env: `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Generate with `npx web-push generate-vapid-keys`.
+- Browser registers the SW + asks for permission only on tap of the "Activează push" button (no autoplay prompt). Saved sub is keyed by browser-generated endpoint string.
+
+### Realtime + UX details
+- `FloorLive` (client) subscribes to `postgres_changes` on `notifications` filtered by `restaurant_id`. On INSERT, plays a synthesized chime + vibrates, then `router.refresh()` to pull authoritative state.
+- Notification cards show a live `MM:SS` timer; cards pass `> 2 min` flip to a red urgent style with a soft pulse.
+- First-claim wins via WHERE-status=pending — the loser sees "Notificarea a fost deja preluată".
+- Floor plan tiles light up red with a ping ring when their table has a pending alert; clear once claimed or resolved.
+
+### Security rules
+- Diner endpoint goes through service-role; no RLS bypass for anything other than the validated `(slug, tableCode)` pair. Slug resolution uses `public_restaurants` (already filtered to `is_published = true`).
+- Payload sanitized: `total_bani` clamped to [0, 100,000 lei]; `payment_method` and `note` length-bounded.
+- Staff actions re-resolve membership server-side; RLS provides a second layer.
+- Push fan-out uses admin client to read all device endpoints for the restaurant — but VAPID-signed sends are restricted to those specific endpoints. No broadcast surface.
+- VAPID private key is server-only; public key is safe to expose (it's identity, not authority).
+
+### Edge cases
+- Diner spam-taps "Cere nota" → second insert hits the unique partial index → action returns `{ok:true, duplicate:true}` with friendly message.
+- VAPID keys missing → push helper logs once and silently no-ops; in-app realtime still works.
+- Service worker permission denied → in-app realtime + chime + vibration still work when the dashboard is open.
+- Browser doesn't support PushManager → render an "indisponibil" pill instead of a broken button.
+- Two waiters tap "Preiau" within the same second → one succeeds (UPDATE matches), the other gets `ok:false` and an inline message.
+- Push subscription becomes stale (user uninstalls PWA / revokes permission) → first failed send (404/410) prunes it server-side.
+- Realtime channel disconnects → on reconnect, the `router.refresh()` we run for every Realtime event also runs at the next user interaction; authoritative server fetch covers any missed deltas.
+- Diner pays cash and never opens the menu → the existing "ask the waiter" flow still works; nothing requires the diner to use the app.
+
+### Done criteria
+- `npm run build` green (✓).
+- Migration applies cleanly (`supabase db reset`) and `notifications` appears under realtime publication.
+- VAPID keys generated and added to `.env.local`. Without them, push silently disabled and rest of UX works.
+- Diner on `/r/maison/table/T1` sees a "Cere nota" pill in the sticky header. Tapping it opens a bottom sheet → after "Trimite", the success toast appears in <500ms.
+- Logged-in waiter on `/dashboard/floor` (with the tab open) hears a chime, feels a vibration, sees the new card in the feed and the table tile turning red.
+- Same waiter with the tab closed and phone locked receives an OS push within ~1s with the table + total, and tapping it opens the floor view focused on that masă.
+- "Preiau" sets `status=claimed` and the card flips style; concurrent click from a second device returns the "deja preluată" message.
+- "Plată finalizată" archives the card; floor plan tile returns to neutral.
+- Owner can also use the floor view; manager too.
+- Kitchen/bar role member typing `/dashboard/floor` is redirected to `/dashboard`.
+
+### Out of scope (next pass)
+- Real per-user names on `claimed_by` / `resolved_by` (current UI shows first 4 chars of UUID). Needs profile / display-name fetch through `restaurant_members`.
+- Per-section table assignment (one waiter responsible for tables X, Y, Z).
+- Auto-escalation to manager after 3 min unclaimed.
+- Help-requested + order-placed notification types (schema supports them, no UI yet).
+- PWA icons (192/512) so "Add to home screen" prompt shows on Chrome.
+- Bill-split UX from the diner side (cart already supports lines; this needs a per-diner sub-cart concept).
+- `kitchen` / `bar` notification channels distinct from floor.

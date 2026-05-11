@@ -75,6 +75,20 @@ const config: Config = {
         text: "980px",
         grid: "1440px",
       },
+      keyframes: {
+        "pulse-soft": {
+          "0%, 100%": { opacity: "1" },
+          "50%": { opacity: "0.6" },
+        },
+        "ping-slow": {
+          "0%": { transform: "scale(1)", opacity: "1" },
+          "75%, 100%": { transform: "scale(2.2)", opacity: "0" },
+        },
+      },
+      animation: {
+        "pulse-soft": "pulse-soft 1.6s ease-in-out infinite",
+        "ping-slow": "ping-slow 1.6s cubic-bezier(0, 0, 0.2, 1) infinite",
+      },
     },
   },
   plugins: [],

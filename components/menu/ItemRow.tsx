@@ -9,6 +9,7 @@
 
 import { Plus, Minus } from "lucide-react";
 import type { Item } from "@/lib/menu/types";
+import { formatPortion } from "@/lib/menu/format";
 import { useCart } from "./CartProvider";
 import { useLocale } from "./LocaleProvider";
 
@@ -51,8 +52,8 @@ export function defaultSelectionsFor(item: Item) {
 }
 
 export function ItemRow({ item, onOpen }: Props) {
-  const { quantityFor, addOne, items, setQuantity } = useCart();
-  const { t, formatPrice } = useLocale();
+  const { addOne, items, setQuantity } = useCart();
+  const { t, locale, formatPrice } = useLocale();
 
   const defaults = defaultSelectionsFor(item);
   const quickAddable =
@@ -89,12 +90,17 @@ export function ItemRow({ item, onOpen }: Props) {
     });
   };
 
-  // Total quantity across all variants (default and non-default) — shown as
-  // a small badge so the diner sees how many of THIS dish are in the order.
-  const totalQty = quantityFor(item.id, []) > 0 ? 0 : 0; // placeholder
+  // Total quantity across all variants of this item — shown as a small badge
+  // on the thumbnail so the diner sees at a glance how many of THIS dish are
+  // already in the order, regardless of which option variant.
   const totalForItem = items
     .filter((x) => x.itemId === item.id)
     .reduce((acc, x) => acc + x.quantity, 0);
+
+  const portion = formatPortion(
+    { weightGrams: item.weightGrams, volumeMl: item.volumeMl },
+    locale
+  );
 
   return (
     <div className="flex items-stretch gap-3 sm:gap-4 py-3 sm:py-4">
@@ -147,8 +153,13 @@ export function ItemRow({ item, onOpen }: Props) {
             {item.description}
           </span>
         ) : null}
-        <span className="text-body text-ink mt-1">
-          {formatPrice(item.priceBani)}
+        <span className="text-body text-ink mt-1 flex items-baseline gap-2">
+          <span>{formatPrice(item.priceBani)}</span>
+          {portion ? (
+            <span className="text-caption text-ink-muted font-normal">
+              · {portion}
+            </span>
+          ) : null}
         </span>
       </button>
 

@@ -28,7 +28,20 @@ export async function DashboardTopBar() {
 
       {active ? (
         <nav className="flex gap-4 text-caption text-white/85 mr-6">
-          <Link href="/dashboard">Overview</Link>
+          {active.role !== "waiter" ? (
+            <Link href="/dashboard">Overview</Link>
+          ) : null}
+          {active.role === "owner" ||
+          active.role === "manager" ||
+          active.role === "waiter" ? (
+            <Link href="/dashboard/floor">Sala</Link>
+          ) : null}
+          {active.role === "owner" || active.role === "manager" ? (
+            <Link href="/dashboard/menu">Meniu</Link>
+          ) : null}
+          {active.role === "owner" ? (
+            <Link href="/dashboard/team">Echipă</Link>
+          ) : null}
           <Link href="/dashboard/kitchen">Kitchen</Link>
         </nav>
       ) : null}

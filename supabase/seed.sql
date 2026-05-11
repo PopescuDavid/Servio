@@ -128,85 +128,85 @@ begin
   -- Items (prices in bani; 100 bani = 1 RON)
   ---------------------------------------------------------------
   -- Aperitive (kitchen)
-  insert into public.items (restaurant_id, category_id, name, description, price_bani, tag, img_colors, station, position, allergens) values
+  insert into public.items (restaurant_id, category_id, name, description, price_bani, tag, img_colors, station, position, allergens, weight_grams, volume_ml) values
     (maison_id, cat_starters, 'Burrata',
      'Roșii heirloom, ulei de busuioc, sare de mare.',
      6500, 'De sezon', array['#fff8e1','#f4d28a'], 'kitchen', 1,
-     array['dairy']::text[]),
+     array['dairy']::text[], 180, null),
     (maison_id, cat_starters, 'Tartar de ton',
      'Avocado, yuzu, susan.',
      8500, null, array['#fde2c8','#e88a5a'], 'kitchen', 2,
-     array['fish','sesame']::text[]),
+     array['fish','sesame']::text[], 120, null),
     (maison_id, cat_starters, 'Sfeclă coaptă',
      'Feta bătută, fistic, mentă.',
      5500, 'Vegetarian', array['#f4c0c8','#a83a4a'], 'kitchen', 3,
-     array['dairy','nuts']::text[]),
+     array['dairy','nuts']::text[], 200, null),
     (maison_id, cat_starters, 'Salată Boeuf',
      'Maioneză de casă, murături, vită fiartă lent.',
      4800, null, array['#e8e4b8','#a8a070'], 'kitchen', 4,
-     array['eggs','mustard','celery']::text[]),
+     array['eggs','mustard','celery']::text[], 220, null),
     (maison_id, cat_starters, 'Pâine de casă',
      'Unt presat, sare Maldon.',
      1500, null, array['#e8d4a8','#a87830'], 'kitchen', 5,
-     array['gluten','dairy']::text[]),
+     array['gluten','dairy']::text[], 150, null),
 
     -- Feluri principale (kitchen)
     (maison_id, cat_mains, 'Antricot',
      'Maturat 30 zile, unt cu măduvă.',
      19500, 'Alegerea bucătarului', array['#5a2a18','#a04020'], 'kitchen', 1,
-     array['dairy']::text[]),
+     array['dairy']::text[], 350, null),
     (maison_id, cat_mains, 'Biban de mare',
      'Fenicul, măsline, lămâie confiată.',
      14500, null, array['#e8e8d8','#b8c0a8'], 'kitchen', 2,
-     array['fish']::text[]),
+     array['fish']::text[], 300, null),
     (maison_id, cat_mains, 'Pappardelle',
      'Ragu de miel, gătit 12 ore.',
      10500, null, array['#f9c784','#e07040'], 'kitchen', 3,
-     array['gluten','eggs']::text[]),
+     array['gluten','eggs']::text[], 250, null),
     (maison_id, cat_mains, 'Sarmale cu mămăligă',
      'Foi de varză murată, smântână de fermă.',
      7800, 'Tradițional', array['#c8b078','#785020'], 'kitchen', 4,
-     array['dairy','eggs']::text[]),
+     array['dairy','eggs']::text[], 400, null),
     (maison_id, cat_mains, 'Mămăligă cu brânză',
      'Brânză de burduf, ou ochi, jumări.',
      5500, null, array['#f4d878','#a87830'], 'kitchen', 5,
-     array['dairy','eggs']::text[]),
+     array['dairy','eggs']::text[], 350, null),
     -- One unavailable item to verify the public_items view filter
     (maison_id, cat_mains, 'Mușchi de vită Wellington',
      'Foietaj, duxelles de ciuperci, sos demi-glace.',
      22000, null, array['#3a2010','#8a4020'], 'kitchen', 6,
-     array['gluten','eggs','dairy']::text[]),
+     array['gluten','eggs','dairy']::text[], 320, null),
 
     -- Deserturi (kitchen)
     (maison_id, cat_desserts, 'Tiramisu',
      'Espresso, mascarpone, cacao.',
      3800, null, array['#e8c8a8','#8a5028'], 'kitchen', 1,
-     array['dairy','eggs','gluten']::text[]),
+     array['dairy','eggs','gluten']::text[], 140, null),
     (maison_id, cat_desserts, 'Papanași',
      'Smântână, dulceață de afine, brânză dulce.',
      4200, 'Preferatul casei', array['#e8d8c0','#a05050'], 'kitchen', 2,
-     array['dairy','eggs','gluten']::text[]),
+     array['dairy','eggs','gluten']::text[], 220, null),
     (maison_id, cat_desserts, 'Fondant de ciocolată',
      'Caramel sărat, înghețată de vanilie.',
      4500, null, array['#5a3020','#2a1810'], 'kitchen', 3,
-     array['dairy','eggs','gluten']::text[]),
+     array['dairy','eggs','gluten']::text[], 130, null),
 
     -- Băuturi (bar station — proves bar routing for KDS later)
     (maison_id, cat_drinks, 'Espresso',
      'Boabe single origin, prăjire italiană.',
-     1200, null, array['#3a1f10','#1a0f08'], 'bar', 1, array[]::text[]),
+     1200, null, array['#3a1f10','#1a0f08'], 'bar', 1, array[]::text[], null, 30),
     (maison_id, cat_drinks, 'Cappuccino',
      'Lapte aburit, spumă densă.',
-     1500, null, array['#c8a878','#5a3a20'], 'bar', 2, array['dairy']::text[]),
+     1500, null, array['#c8a878','#5a3a20'], 'bar', 2, array['dairy']::text[], null, 200),
     (maison_id, cat_drinks, 'Limonadă cu cimbrișor',
      'Stoarsă pe loc, ușor dulce.',
-     1800, 'Vegan', array['#e8f0c0','#a8c050'], 'bar', 3, array[]::text[]),
+     1800, 'Vegan', array['#e8f0c0','#a8c050'], 'bar', 3, array[]::text[], null, 350),
     (maison_id, cat_drinks, 'Vin alb de casă',
      'Fetească regală, sec, rece.',
-     2500, null, array['#f4e8c0','#c8a850'], 'bar', 4, array['sulphites']::text[]),
+     2500, null, array['#f4e8c0','#c8a850'], 'bar', 4, array['sulphites']::text[], null, 175),
     (maison_id, cat_drinks, 'Bere artizanală',
      'IPA local, 6.2%.',
-     2200, null, array['#f4c878','#a87020'], 'bar', 5, array['gluten']::text[]);
+     2200, null, array['#f4c878','#a87020'], 'bar', 5, array['gluten']::text[], null, 500);
 
   -- Hide one item (tests the view filter)
   update public.items set is_available = false
@@ -359,13 +359,13 @@ begin
   select id into cat_aroma_coffee from public.categories where restaurant_id = aroma_id and name = 'Cafea';
   select id into cat_aroma_bakes  from public.categories where restaurant_id = aroma_id and name = 'Bake-uri';
 
-  insert into public.items (restaurant_id, category_id, name, description, price_bani, tag, img_colors, station, position, allergens) values
-    (aroma_id, cat_aroma_coffee, 'Flat white',  'Espresso dublu, microspumă fină.',     1800, null,           array['#c8a878','#5a3a20'], 'bar',     1, array['dairy']::text[]),
-    (aroma_id, cat_aroma_coffee, 'Cortado',     'Espresso + lapte în părți egale.',     1600, null,           array['#c8a070','#5a3818'], 'bar',     2, array['dairy']::text[]),
-    (aroma_id, cat_aroma_coffee, 'Filter V60',  'Boabe single origin, schimbate săptămânal.', 1700, 'Single origin', array['#a87830','#5a3010'], 'bar', 3, array[]::text[]),
-    (aroma_id, cat_aroma_coffee, 'Chai latte',  'Mix de casă, lapte aburit.',           1900, null,           array['#d8a868','#8a5a30'], 'bar',     4, array['dairy']::text[]),
-    (aroma_id, cat_aroma_bakes,  'Croissant',   'Foietaj cu unt, copt la 07:00.',       1200, null,           array['#f4e0a8','#c89048'], 'kitchen', 1, array['gluten','dairy','eggs']::text[]),
-    (aroma_id, cat_aroma_bakes,  'Banana bread','Cu nucă pecan, fără gluten.',          1500, 'Fără gluten',  array['#e8c890','#a86838'], 'kitchen', 2, array['eggs','nuts']::text[]);
+  insert into public.items (restaurant_id, category_id, name, description, price_bani, tag, img_colors, station, position, allergens, weight_grams, volume_ml) values
+    (aroma_id, cat_aroma_coffee, 'Flat white',  'Espresso dublu, microspumă fină.',     1800, null,           array['#c8a878','#5a3a20'], 'bar',     1, array['dairy']::text[], null, 200),
+    (aroma_id, cat_aroma_coffee, 'Cortado',     'Espresso + lapte în părți egale.',     1600, null,           array['#c8a070','#5a3818'], 'bar',     2, array['dairy']::text[], null, 120),
+    (aroma_id, cat_aroma_coffee, 'Filter V60',  'Boabe single origin, schimbate săptămânal.', 1700, 'Single origin', array['#a87830','#5a3010'], 'bar', 3, array[]::text[], null, 250),
+    (aroma_id, cat_aroma_coffee, 'Chai latte',  'Mix de casă, lapte aburit.',           1900, null,           array['#d8a868','#8a5a30'], 'bar',     4, array['dairy']::text[], null, 300),
+    (aroma_id, cat_aroma_bakes,  'Croissant',   'Foietaj cu unt, copt la 07:00.',       1200, null,           array['#f4e0a8','#c89048'], 'kitchen', 1, array['gluten','dairy','eggs']::text[], 80, null),
+    (aroma_id, cat_aroma_bakes,  'Banana bread','Cu nucă pecan, fără gluten.',          1500, 'Fără gluten',  array['#e8c890','#a86838'], 'kitchen', 2, array['eggs','nuts']::text[], 120, null);
 
   select id into item_aroma_flat from public.items where restaurant_id = aroma_id and name = 'Flat white';
   insert into public.item_options (item_id, restaurant_id, name, kind, is_required, position) values

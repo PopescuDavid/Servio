@@ -7,6 +7,7 @@
 import { useState } from "react";
 import { Plus, Minus, X } from "lucide-react";
 import type { Item, ItemOption } from "@/lib/menu/types";
+import { formatPortion } from "@/lib/menu/format";
 import { useCart, type CartLine, type CartSelection } from "./CartProvider";
 import { useLocale } from "./LocaleProvider";
 
@@ -27,7 +28,7 @@ function initialSingle(group: ItemOption): string | null {
 
 export function ItemDetail({ item, editingIndex, initialLine, onClose }: Props) {
   const { addOne, replaceAt } = useCart();
-  const { t, formatPrice } = useLocale();
+  const { t, locale, formatPrice } = useLocale();
 
   // Pre-seed selections from initialLine if editing, else from defaults.
   const seededSingles: Record<string, string | null> = item
@@ -60,6 +61,11 @@ export function ItemDetail({ item, editingIndex, initialLine, onClose }: Props) 
   const [quantity, setQuantity] = useState(initialLine?.quantity ?? 1);
 
   if (!item) return null;
+
+  const portion = formatPortion(
+    { weightGrams: item.weightGrams, volumeMl: item.volumeMl },
+    locale
+  );
 
   const selections: CartSelection[] = [];
   let extras = 0;
@@ -152,9 +158,14 @@ export function ItemDetail({ item, editingIndex, initialLine, onClose }: Props) 
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
-          <h3 className="text-ink text-display-md sm:text-display-md leading-tight">
-            {item.name}
-          </h3>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-ink text-display-md sm:text-display-md leading-tight">
+              {item.name}
+            </h3>
+            {portion ? (
+              <div className="text-caption text-ink-muted mt-1">{portion}</div>
+            ) : null}
+          </div>
           <button
             aria-label={t("close")}
             onClick={onClose}

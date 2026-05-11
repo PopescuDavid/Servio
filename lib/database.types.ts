@@ -284,6 +284,7 @@ export type Database = {
         Row: {
           allergens: string[]
           category_id: string
+          cost_bani: number | null
           created_at: string
           description: string
           id: string
@@ -297,10 +298,13 @@ export type Database = {
           station: Database["public"]["Enums"]["station"]
           tag: string | null
           updated_at: string
+          volume_ml: number | null
+          weight_grams: number | null
         }
         Insert: {
           allergens?: string[]
           category_id: string
+          cost_bani?: number | null
           created_at?: string
           description?: string
           id?: string
@@ -314,10 +318,13 @@ export type Database = {
           station?: Database["public"]["Enums"]["station"]
           tag?: string | null
           updated_at?: string
+          volume_ml?: number | null
+          weight_grams?: number | null
         }
         Update: {
           allergens?: string[]
           category_id?: string
+          cost_bani?: number | null
           created_at?: string
           description?: string
           id?: string
@@ -331,6 +338,8 @@ export type Database = {
           station?: Database["public"]["Enums"]["station"]
           tag?: string | null
           updated_at?: string
+          volume_ml?: number | null
+          weight_grams?: number | null
         }
         Relationships: [
           {
@@ -362,6 +371,90 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      notifications: {
+        Row: {
+          claimed_at: string | null
+          claimed_by: string | null
+          created_at: string
+          id: string
+          payload: Json
+          resolved_at: string | null
+          resolved_by: string | null
+          restaurant_id: string
+          status: Database["public"]["Enums"]["notification_status"]
+          table_id: string
+          table_session_id: string | null
+          type: Database["public"]["Enums"]["notification_type"]
+          updated_at: string
+        }
+        Insert: {
+          claimed_at?: string | null
+          claimed_by?: string | null
+          created_at?: string
+          id?: string
+          payload?: Json
+          resolved_at?: string | null
+          resolved_by?: string | null
+          restaurant_id: string
+          status?: Database["public"]["Enums"]["notification_status"]
+          table_id: string
+          table_session_id?: string | null
+          type: Database["public"]["Enums"]["notification_type"]
+          updated_at?: string
+        }
+        Update: {
+          claimed_at?: string | null
+          claimed_by?: string | null
+          created_at?: string
+          id?: string
+          payload?: Json
+          resolved_at?: string | null
+          resolved_by?: string | null
+          restaurant_id?: string
+          status?: Database["public"]["Enums"]["notification_status"]
+          table_id?: string
+          table_session_id?: string | null
+          type?: Database["public"]["Enums"]["notification_type"]
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      push_subscriptions: {
+        Row: {
+          auth: string
+          created_at: string
+          endpoint: string
+          id: string
+          last_used_at: string
+          p256dh: string
+          restaurant_id: string
+          user_agent: string | null
+          user_id: string
+        }
+        Insert: {
+          auth: string
+          created_at?: string
+          endpoint: string
+          id?: string
+          last_used_at?: string
+          p256dh: string
+          restaurant_id: string
+          user_agent?: string | null
+          user_id: string
+        }
+        Update: {
+          auth?: string
+          created_at?: string
+          endpoint?: string
+          id?: string
+          last_used_at?: string
+          p256dh?: string
+          restaurant_id?: string
+          user_agent?: string | null
+          user_id?: string
+        }
+        Relationships: []
       }
       order_items: {
         Row: {
@@ -601,6 +694,7 @@ export type Database = {
           is_accepting_orders: boolean
           is_published: boolean
           locale: string
+          menu_version: number
           min_order_bani: number
           name: string
           service_charge_bps: number
@@ -629,6 +723,7 @@ export type Database = {
           is_accepting_orders?: boolean
           is_published?: boolean
           locale?: string
+          menu_version?: number
           min_order_bani?: number
           name: string
           service_charge_bps?: number
@@ -657,6 +752,7 @@ export type Database = {
           is_accepting_orders?: boolean
           is_published?: boolean
           locale?: string
+          menu_version?: number
           min_order_bani?: number
           name?: string
           service_charge_bps?: number
@@ -898,6 +994,8 @@ export type Database = {
           price_bani: number | null
           restaurant_id: string | null
           tag: string | null
+          volume_ml: number | null
+          weight_grams: number | null
         }
         Relationships: [
           {
@@ -942,6 +1040,7 @@ export type Database = {
           id: string | null
           is_accepting_orders: boolean | null
           locale: string | null
+          menu_version: number | null
           min_order_bani: number | null
           name: string | null
           service_charge_bps: number | null
@@ -1012,6 +1111,11 @@ export type Database = {
         | "ready"
         | "served"
         | "cancelled"
+      notification_status: "pending" | "claimed" | "resolved"
+      notification_type:
+        | "check_requested"
+        | "help_requested"
+        | "order_placed"
       order_status:
         | "pending_payment"
         | "paid"
@@ -1155,6 +1259,12 @@ export const Constants = {
   public: {
     Enums: {
       member_role: ["owner", "manager", "waiter", "kitchen", "bar"],
+      notification_status: ["pending", "claimed", "resolved"],
+      notification_type: [
+        "check_requested",
+        "help_requested",
+        "order_placed",
+      ],
       option_kind: ["single", "multi"],
       order_item_status: [
         "pending",

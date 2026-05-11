@@ -9,7 +9,7 @@
 import { useMemo, useState } from "react";
 import type { Item, Restaurant } from "@/lib/menu/types";
 import { CartProvider, type CartLine } from "@/components/menu/CartProvider";
-import { LocaleProvider } from "@/components/menu/LocaleProvider";
+import { LocaleProvider, useLocale } from "@/components/menu/LocaleProvider";
 import { RestaurantHeader } from "@/components/menu/RestaurantHeader";
 import { CategoryChipRail } from "@/components/menu/CategoryChipRail";
 import { SearchInput, normalizeForSearch } from "@/components/menu/SearchInput";
@@ -23,19 +23,20 @@ import { ItemDetail } from "@/components/menu/ItemDetail";
 import { OrderBar } from "@/components/menu/OrderBar";
 import { RestaurantFooter } from "@/components/menu/RestaurantFooter";
 import { AcceptingOrdersBanner } from "@/components/menu/AcceptingOrdersBanner";
+import { MenuRealtimeRefresher } from "@/components/menu/MenuRealtimeRefresher";
+import { RequestCheckButton } from "@/components/menu/RequestCheckButton";
 
 type Props = {
   restaurant: Restaurant;
   tableCode: string;
 };
 
-function slugify(s: string): string {
-  return s
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/\p{Diacritic}/gu, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+// Build a DOM-safe section id from the category UUID. UUIDs are already
+// DOM-safe, but Tailwind/CSS `id=` selectors don't love digits as the first
+// char in a few legacy contexts — prefixing with `cat-` is cheap insurance
+// and also makes the section ids self-describing in dev tools.
+function sectionIdFor(categoryId: string): string {
+  return `cat-${categoryId}`;
 }
 
 export function DinerMenu({ restaurant, tableCode }: Props) {
@@ -50,7 +51,13 @@ export function DinerMenu({ restaurant, tableCode }: Props) {
 
 // Split out so CartProvider's `useCart` is available inside (the OrderBar
 // edit handler needs to grab the line and pass to ItemDetail).
-function Inner({ restaurant, tableCode }: Props) {
+function Inner({
+  restaurant,
+  tableCode,
+}: {
+  restaurant: Restaurant;
+  tableCode: string;
+}) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<DietaryFilter[]>([]);
@@ -85,12 +92,18 @@ function Inner({ restaurant, tableCode }: Props) {
     [restaurant.categories]
   );
 
-  const chips = filteredCategories.map((c) => ({
-    id: slugify(c.name),
-    label: c.name,
-    visibleCount: c.items.length,
-  }));
-  const sectionIds = chips.map((c) => c.id);
+  // Stable arrays so CategoryChipRail doesn't rebuild its IntersectionObserver
+  // on every render. Identity changes only when the actual menu shape does.
+  const chips = useMemo(
+    () =>
+      filteredCategories.map((c) => ({
+        id: sectionIdFor(c.id),
+        label: c.name,
+        visibleCount: c.items.length,
+      })),
+    [filteredCategories]
+  );
+  const sectionIds = useMemo(() => chips.map((c) => c.id), [chips]);
 
   const totalVisible = filteredCategories.reduce(
     (acc, c) => acc + c.items.length,
@@ -122,14 +135,32 @@ function Inner({ restaurant, tableCode }: Props) {
 
   return (
     <>
+      <MenuRealtimeRefresher
+        restaurantId={restaurant.id}
+        initialMenuVersion={restaurant.menuVersion}
+      />
+
+      {/* Banner sits above the sticky header so it never overlaps it. Diners
+          can still scroll past it; the chip rail + header remain sticky. */}
+      {orderingDisabled ? <AcceptingOrdersBanner /> : null}
+
       <RestaurantHeader
         brandMark={restaurant.brandMark}
-        tableCode={tableCode}
         searchOpen={searchOpen}
         onToggleSearch={() => {
           setSearchOpen((x) => !x);
           if (searchOpen) setQuery("");
         }}
+        rightSlot={
+          <RequestCheckButton
+            slug={restaurant.slug}
+            tableCode={tableCode}
+            taxRateBps={restaurant.taxRateBps}
+            serviceChargeBps={restaurant.serviceChargeBps}
+            acceptsCard={restaurant.acceptsCard}
+            acceptsCash={restaurant.acceptsCash}
+          />
+        }
       />
 
       <CategoryChipRail chips={chips} sectionIds={sectionIds} />
@@ -151,11 +182,9 @@ function Inner({ restaurant, tableCode }: Props) {
         allItems={allItems}
       />
 
-      {orderingDisabled ? <AcceptingOrdersBanner /> : null}
-
       <main className="max-w-grid mx-auto px-4 sm:px-6 pb-32">
         {restaurant.categories.length === 0 ? (
-          <EmptyMenu locale={restaurant.locale} />
+          <EmptyMenu />
         ) : totalVisible === 0 ? (
           <EmptyResults
             onClear={() => {
@@ -169,7 +198,7 @@ function Inner({ restaurant, tableCode }: Props) {
             cat.items.length === 0 ? null : (
               <section
                 key={cat.id}
-                id={slugify(cat.name)}
+                id={sectionIdFor(cat.id)}
                 style={{ scrollMarginTop: "120px" }}
                 className="pt-6 sm:pt-8"
               >
@@ -230,22 +259,25 @@ function Inner({ restaurant, tableCode }: Props) {
   );
 }
 
-function EmptyMenu({ locale }: { locale: string }) {
-  const msg = locale.startsWith("ro")
-    ? "Meniul vine în curând."
-    : "Menu coming soon.";
-  return <div className="py-24 px-6 text-center text-ink-muted">{msg}</div>;
+function EmptyMenu() {
+  const { t } = useLocale();
+  return (
+    <div className="py-24 px-6 text-center text-ink-muted">
+      {t("menu_coming_soon")}
+    </div>
+  );
 }
 
 function EmptyResults({ onClear }: { onClear: () => void }) {
+  const { t } = useLocale();
   return (
     <div className="py-24 px-6 text-center text-ink-muted flex flex-col items-center gap-3">
-      <span>Nimic găsit.</span>
+      <span>{t("empty_results")}</span>
       <button
         onClick={onClear}
         className="text-action text-body hover:underline"
       >
-        Resetează filtrele
+        {t("reset_filters")}
       </button>
     </div>
   );

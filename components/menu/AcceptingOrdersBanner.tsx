@@ -1,8 +1,9 @@
 "use client";
 
-// Sticky ribbon shown at the top of the diner menu when the owner has
-// flipped the `is_accepting_orders` kill-switch off. The diner can still
-// browse — the banner explains why "Place order" won't work.
+// Top-of-page ribbon shown when the owner has flipped `is_accepting_orders`
+// off. Rendered above the sticky header (in `DinerMenu`) so it doesn't fight
+// with the header / chip-rail stacking context. The diner can still browse
+// — the banner explains why "Plasează comanda" won't fire.
 
 import { useLocale } from "./LocaleProvider";
 
@@ -10,7 +11,7 @@ export function AcceptingOrdersBanner() {
   const { t } = useLocale();
 
   return (
-    <div className="sticky top-nav z-[950] bg-[#1d1d1f] text-white px-6 py-3 text-center">
+    <div className="bg-[#1d1d1f] text-white px-6 py-3 text-center">
       <div className="text-body font-semibold">{t("not_accepting_orders")}</div>
       <div className="text-caption text-white/75 mt-0.5">
         {t("not_accepting_orders_sub")}

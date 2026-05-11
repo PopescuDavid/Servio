@@ -24,18 +24,26 @@ export default function SignInPage({
   return (
     <AuthCard
       title="Sign in"
-      subtitle="Use your staff credentials to manage the restaurant."
+      subtitle="Manage your restaurant — menu, orders, analytics."
       footer={
-        <div className="flex justify-between">
-          <Link href="/auth/forgot-password" className="text-action">
-            Forgot password?
-          </Link>
-          <span>
-            New here?{" "}
-            <Link href="/sign-up" className="text-action">
-              Create an account
+        <div className="flex flex-col gap-3">
+          <div className="flex justify-between">
+            <Link href="/auth/forgot-password" className="text-action">
+              Forgot password?
             </Link>
-          </span>
+            <span>
+              New here?{" "}
+              <Link href="/sign-up" className="text-action">
+                Create an account
+              </Link>
+            </span>
+          </div>
+          <div className="pt-3 border-t border-divider text-fine">
+            Are you a waiter / kitchen staff?{" "}
+            <Link href="/staff/sign-in" className="text-action">
+              Staff sign in →
+            </Link>
+          </div>
         </div>
       }
     >

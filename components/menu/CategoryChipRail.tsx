@@ -21,9 +21,20 @@ type Props = {
   sectionIds: string[];
 };
 
+// Combined height of sticky header (h-14 = 56px) + chip rail (h-11 = 44px).
+// We offset programmatic scrolls by this so the target section lands just
+// below the rail instead of hidden behind it.
+const STICKY_CHROME_PX = 100;
+
 export function CategoryChipRail({ chips, sectionIds }: Props) {
   const [activeId, setActiveId] = useState<string>(chips[0]?.id ?? "");
   const railRef = useRef<HTMLDivElement | null>(null);
+  // While we're smooth-scrolling in response to a click, the IO would
+  // otherwise flip the active chip to whatever section passes through the
+  // trigger band on the way down. Suppress IO writes until the scroll
+  // settles.
+  const suppressObserverRef = useRef(false);
+  const suppressTimerRef = useRef<number | null>(null);
 
   // Watch sections; whichever is dominant becomes active.
   useEffect(() => {
@@ -31,6 +42,7 @@ export function CategoryChipRail({ chips, sectionIds }: Props) {
 
     const observer = new IntersectionObserver(
       (entries) => {
+        if (suppressObserverRef.current) return;
         // Among intersecting entries, prefer the one with the highest
         // intersectionRatio AND closest to the top of the trigger band.
         const visible = entries
@@ -60,6 +72,14 @@ export function CategoryChipRail({ chips, sectionIds }: Props) {
     return () => observer.disconnect();
   }, [sectionIds]);
 
+  useEffect(() => {
+    return () => {
+      if (suppressTimerRef.current !== null) {
+        window.clearTimeout(suppressTimerRef.current);
+      }
+    };
+  }, []);
+
   // Auto-scroll the rail so the active chip is in view.
   useEffect(() => {
     const rail = railRef.current;
@@ -78,7 +98,20 @@ export function CategoryChipRail({ chips, sectionIds }: Props) {
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
     if (!el) return;
-    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    // Mark the chip active right away so the user sees their tap take
+    // effect, and lock the IO until the smooth scroll settles.
+    setActiveId(id);
+    suppressObserverRef.current = true;
+    if (suppressTimerRef.current !== null) {
+      window.clearTimeout(suppressTimerRef.current);
+    }
+    suppressTimerRef.current = window.setTimeout(() => {
+      suppressObserverRef.current = false;
+      suppressTimerRef.current = null;
+    }, 700);
+    const top =
+      el.getBoundingClientRect().top + window.scrollY - STICKY_CHROME_PX;
+    window.scrollTo({ top, behavior: "smooth" });
   };
 
   return (

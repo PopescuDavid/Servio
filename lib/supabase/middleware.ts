@@ -14,14 +14,20 @@ const PROTECTED_PREFIXES = ["/dashboard"];
 const ANON_ONLY_PATHS = new Set([
   "/sign-in",
   "/sign-up",
+  "/staff/sign-in",
   "/auth/forgot-password",
 ]);
 
 // Sanitize a `next` query param to a safe relative path (open-redirect defense).
-function sanitizeNext(next: string | null): string {
-  if (!next) return "/dashboard";
-  if (!next.startsWith("/")) return "/dashboard";
-  if (next.startsWith("//")) return "/dashboard";
+// Path-aware default: arriving from /staff/sign-in implies a staff device,
+// so the post-auth landing should be the floor view, not the analytics
+// dashboard. Anything else defaults to /dashboard.
+function sanitizeNext(next: string | null, currentPath?: string): string {
+  const fallback =
+    currentPath === "/staff/sign-in" ? "/dashboard/floor" : "/dashboard";
+  if (!next) return fallback;
+  if (!next.startsWith("/")) return fallback;
+  if (next.startsWith("//")) return fallback;
   return next;
 }
 
@@ -73,8 +79,12 @@ export async function updateSession(request: NextRequest) {
   }
 
   // Signed in → /sign-in, /sign-up, /auth/forgot-password ⇒ go to dashboard.
+  // /staff/sign-in → /dashboard/floor (path-aware default).
   if (user && ANON_ONLY_PATHS.has(path)) {
-    const next = sanitizeNext(request.nextUrl.searchParams.get("next"));
+    const next = sanitizeNext(
+      request.nextUrl.searchParams.get("next"),
+      path
+    );
     return NextResponse.redirect(new URL(next, request.url));
   }
 

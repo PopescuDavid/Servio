@@ -29,3 +29,42 @@ export function formatBani(
     minimumFractionDigits: 2,
   }).format(bani / 100);
 }
+
+// Portion display. Returns null when neither value is set so callers can
+// skip rendering. Grams >= 1000 promote to kg with one decimal; the same
+// applies to ml -> l. Units are locale-neutral (g/kg/ml/l are international
+// SI), only the decimal separator changes via Intl.
+//
+// Examples (locale = ro-RO):
+//   formatPortion({ weightGrams: 220 })  -> "220 g"
+//   formatPortion({ weightGrams: 1200 }) -> "1,2 kg"
+//   formatPortion({ volumeMl: 250 })     -> "250 ml"
+//   formatPortion({ volumeMl: 1500 })    -> "1,5 l"
+//   formatPortion({})                    -> null
+export function formatPortion(
+  portion: { weightGrams?: number | null; volumeMl?: number | null },
+  locale: string
+): string | null {
+  const { weightGrams, volumeMl } = portion;
+  if (weightGrams && weightGrams > 0) {
+    if (weightGrams >= 1000) {
+      const n = new Intl.NumberFormat(locale, {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+      }).format(weightGrams / 1000);
+      return `${n} kg`;
+    }
+    return `${weightGrams} g`;
+  }
+  if (volumeMl && volumeMl > 0) {
+    if (volumeMl >= 1000) {
+      const n = new Intl.NumberFormat(locale, {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+      }).format(volumeMl / 1000);
+      return `${n} l`;
+    }
+    return `${volumeMl} ml`;
+  }
+  return null;
+}

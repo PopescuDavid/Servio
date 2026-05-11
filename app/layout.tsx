@@ -4,6 +4,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Smart Restaurant Menu",
   description: "Photography-first digital menu for restaurants.",
+  manifest: "/manifest.webmanifest",
 };
 
 export const viewport: Viewport = {

@@ -48,6 +48,7 @@ export default async function MarketingPage() {
             Photography-first digital menus. Diners scan a table QR, browse,
             order, and pay — from their phone.
           </p>
+
           <div className="flex flex-col sm:flex-row gap-3 mt-4">
             <Link
               href="/r/maison/table/T1"
@@ -55,17 +56,45 @@ export default async function MarketingPage() {
             >
               View demo diner menu
             </Link>
-            <Link
-              href={user ? "/dashboard" : "/sign-in"}
-              className="border border-action text-action rounded-pill px-6 py-3 text-body hover:bg-action hover:text-white transition-colors"
-            >
-              {user ? "Open dashboard" : "Staff sign in"}
-            </Link>
+
+            {user ? (
+              <Link
+                href="/dashboard"
+                className="border border-action text-action rounded-pill px-6 py-3 text-body hover:bg-action hover:text-white transition-colors"
+              >
+                Open dashboard
+              </Link>
+            ) : (
+              <>
+                <Link
+                  href="/staff/sign-in"
+                  className="border border-action text-action rounded-pill px-6 py-3 text-body hover:bg-action hover:text-white transition-colors"
+                >
+                  Waiter sign in
+                </Link>
+                <Link
+                  href="/sign-in"
+                  className="border border-hairline text-ink-80 rounded-pill px-6 py-3 text-body hover:bg-canvas hover:text-ink transition-colors"
+                >
+                  Owner sign in
+                </Link>
+              </>
+            )}
           </div>
-          <p className="text-caption text-ink-muted mt-2">
-            Demo menu uses the seeded Maison restaurant. The dashboard requires
-            a staff account.
-          </p>
+
+          {!user ? (
+            <p className="text-caption text-ink-muted mt-2">
+              Waiters are invited by the restaurant owner. Don&apos;t have
+              an account yet?{" "}
+              <Link href="/sign-up" className="text-action hover:underline">
+                Create an owner account →
+              </Link>
+            </p>
+          ) : (
+            <p className="text-caption text-ink-muted mt-2">
+              Demo menu uses the seeded Maison restaurant.
+            </p>
+          )}
         </div>
       </main>
 

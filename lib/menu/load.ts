@@ -34,9 +34,9 @@ const DEFAULT_ITEM: Pair = ["#fff8e1", "#f4d28a"];
 
 // Each select clause is a single-line literal so Supabase's typegen can parse
 // the column list at compile time and give us proper Row types.
-const RESTAURANT_COLS = "id, slug, name, brand_mark, currency, locale, session_mode, is_accepting_orders, tax_rate_bps, min_order_bani, service_charge_bps, accepts_card, accepts_cash, support_email, support_phone, address, city" as const;
+const RESTAURANT_COLS = "id, slug, name, brand_mark, currency, locale, session_mode, is_accepting_orders, tax_rate_bps, min_order_bani, service_charge_bps, accepts_card, accepts_cash, support_email, support_phone, address, city, menu_version" as const;
 const CATEGORY_COLS = "id, name, tagline, theme, hero_img_colors, image_url, position" as const;
-const ITEM_COLS = "id, category_id, name, description, price_bani, tag, image_url, img_colors, allergens, position" as const;
+const ITEM_COLS = "id, category_id, name, description, price_bani, tag, image_url, img_colors, allergens, weight_grams, volume_ml, position" as const;
 const OPTION_COLS = "id, item_id, name, kind, is_required, position" as const;
 const CHOICE_COLS = "id, item_option_id, label, price_delta_bani, position, is_default" as const;
 
@@ -77,7 +77,9 @@ export async function loadDinerMenu(
   const itemRows = itemsResult.data ?? [];
   const itemIds = itemRows.map((r) => r.id).filter((id): id is string => !!id);
 
-  // 4-5) Options + choices in parallel (only if we have any items).
+  // 4) Options first — we need their ids to scope the choices query (the
+  // old code pulled choices for every published restaurant; RLS made that
+  // safe, but it was wasteful and grew O(restaurants) instead of O(menu)).
   const optsResult = itemIds.length
     ? await supabase
         .from("public_item_options")
@@ -86,14 +88,21 @@ export async function loadDinerMenu(
         .order("position", { ascending: true })
     : { data: [] as Awaited<ReturnType<typeof fetchOptions>>["data"], error: null as null };
 
-  const choicesResult = itemIds.length
+  if (optsResult.error) throw optsResult.error;
+
+  const optionIds = (optsResult.data ?? [])
+    .map((o) => o.id)
+    .filter((id): id is string => !!id);
+
+  // 5) Choices scoped by the option ids we just resolved.
+  const choicesResult = optionIds.length
     ? await supabase
         .from("public_item_option_choices")
         .select(CHOICE_COLS)
+        .in("item_option_id", optionIds)
         .order("position", { ascending: true })
     : { data: [] as Awaited<ReturnType<typeof fetchChoices>>["data"], error: null as null };
 
-  if (optsResult.error) throw optsResult.error;
   if (choicesResult.error) throw choicesResult.error;
 
   // Index choices by their option id.
@@ -140,6 +149,8 @@ export async function loadDinerMenu(
       imageUrl: r.image_url ?? null,
       imgColors: asPair(r.img_colors, DEFAULT_ITEM),
       allergens: r.allergens ?? [],
+      weightGrams: r.weight_grams,
+      volumeMl: r.volume_ml,
       options: optionsByItem.get(r.id) ?? [],
     };
     const list = itemsByCategory.get(r.category_id) ?? [];
@@ -177,6 +188,7 @@ export async function loadDinerMenu(
     supportPhone: rest.support_phone,
     address: rest.address,
     city: rest.city,
+    menuVersion: rest.menu_version ?? 0,
     categories,
   };
 }

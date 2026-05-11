@@ -1,0 +1,12 @@
+{
+  "name": "Smart Restaurant — Sala",
+  "short_name": "Sala",
+  "description": "Dashboard pentru chelneri — notificări live de la mese.",
+  "start_url": "/dashboard/floor",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1d1d1f",
+  "theme_color": "#1d1d1f",
+  "icons": []
+}
