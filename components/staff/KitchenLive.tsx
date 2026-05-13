@@ -1,0 +1,332 @@
+"use client";
+
+// Single-station prep board — used by both /dashboard/kitchen and
+// /dashboard/bar. The two stations live behind separate routes so cooks
+// never see bar tickets and bartenders never see kitchen tickets (per
+// product spec — strict separation).
+//
+// Design goal: minimum cognitive load. One card per ticket. One big
+// GATA button. A clock. A list of what to prepare.
+//
+// Realtime: subscribes to `order_items` for this restaurant — every
+// insert / update / delete triggers a router.refresh() so the
+// server-rendered ticket list stays authoritative.
+//
+// When the cook/bartender taps GATA we call markOrderReadyAtStation,
+// which:
+//   1. flips every active line at this station to `ready`
+//   2. if that closes the LAST station for the order, raises an
+//      `order_ready` notification + push so the waiter gets pinged.
+
+import { useEffect, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { CheckCircle2 } from "lucide-react";
+
+import { createClient } from "@/lib/supabase/browser";
+import { markOrderReadyAtStation } from "@/lib/orders/kitchen-actions";
+import type { KitchenTicket } from "@/lib/orders/kitchen";
+
+type Station = "kitchen" | "bar";
+
+type Props = {
+  restaurantId: string;
+  station: Station;
+  initialTickets: KitchenTicket[];
+  currency: string;
+  locale: string;
+};
+
+function playChime() {
+  if (typeof window === "undefined") return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(660, ctx.currentTime + 0.18);
+    gain.gain.setValueAtTime(0.001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.4);
+  } catch {
+    // Autoplay policy can block; not critical.
+  }
+}
+
+function vibrate() {
+  if (typeof navigator !== "undefined" && navigator.vibrate) {
+    try {
+      navigator.vibrate([180, 80, 180]);
+    } catch {
+      // Some Safari builds throw; not critical.
+    }
+  }
+}
+
+export function KitchenLive({
+  restaurantId,
+  station,
+  initialTickets,
+  currency,
+  locale,
+}: Props) {
+  const router = useRouter();
+  const [tickets, setTickets] = useState(initialTickets);
+  const [now, setNow] = useState(() => Date.now());
+
+  // Track order IDs we've already chimed on so realtime echoes don't
+  // re-ping the prep station on every status update.
+  const knownIdsRef = useRef<Set<string>>(
+    new Set(initialTickets.map((t) => t.orderId))
+  );
+
+  useEffect(() => {
+    setTickets(initialTickets);
+    const next = new Set(initialTickets.map((t) => t.orderId));
+    for (const id of next) {
+      if (!knownIdsRef.current.has(id)) {
+        playChime();
+        vibrate();
+        break;
+      }
+    }
+    knownIdsRef.current = next;
+  }, [initialTickets]);
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const supabase = createClient();
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    let cancelled = false;
+
+    (async () => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (cancelled) return;
+      if (session?.access_token) {
+        supabase.realtime.setAuth(session.access_token);
+      }
+
+      channel = supabase
+        .channel(`kds:${station}:${restaurantId}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "order_items",
+            filter: `restaurant_id=eq.${restaurantId}`,
+          },
+          () => router.refresh()
+        )
+        .subscribe((status) => {
+          if (status !== "SUBSCRIBED" && process.env.NODE_ENV !== "production") {
+            // eslint-disable-next-line no-console
+            console.warn("[kds realtime] channel status:", status);
+          }
+        });
+    })();
+
+    return () => {
+      cancelled = true;
+      if (channel) {
+        const supabase = createClient();
+        supabase.removeChannel(channel);
+      }
+    };
+  }, [restaurantId, station, router]);
+
+  const stationLabel = station === "bar" ? "Bar" : "Bucătărie";
+
+  return (
+    <div className="flex flex-col gap-6">
+      <header className="flex items-end justify-between gap-4 flex-wrap">
+        <div>
+          <p className="text-fine uppercase tracking-wider text-ink-muted">
+            Prep
+          </p>
+          <h2 className="mt-0.5">{stationLabel}</h2>
+        </div>
+        <span className="text-caption text-ink-muted">
+          {tickets.length}{" "}
+          {tickets.length === 1 ? "comandă activă" : "comenzi active"}
+        </span>
+      </header>
+
+      {tickets.length === 0 ? (
+        <div className="bg-white border border-hairline rounded-lg p-10 text-center">
+          <p className="text-body text-ink-80">
+            Nicio comandă activă. Totul e gata.
+          </p>
+          <p className="text-fine text-ink-muted mt-1">
+            Vei vedea aici fiecare comandă plasată de o masă, cu tot ce
+            trebuie pregătit la {stationLabel.toLowerCase()}.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {tickets.map((t) => (
+            <TicketCard
+              key={t.orderId}
+              ticket={t}
+              station={station}
+              nowMs={now}
+              currency={currency}
+              locale={locale}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TicketCard({
+  ticket,
+  station,
+  nowMs,
+  currency,
+  locale,
+}: {
+  ticket: KitchenTicket;
+  station: Station;
+  nowMs: number;
+  currency: string;
+  locale: string;
+}) {
+  const [busy, startTransition] = useTransition();
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Only this station's lines are on the card. The data layer already
+  // filtered by station, but defending against an upstream change is
+  // cheap and keeps the UI honest.
+  const lines = ticket.lines.filter((l) => l.station === station);
+
+  const elapsed = Math.max(
+    0,
+    Math.floor((nowMs - new Date(ticket.createdAt).getTime()) / 1000)
+  );
+  const mm = Math.floor(elapsed / 60);
+  const ss = elapsed % 60;
+  const elapsedLabel = `${mm}:${ss.toString().padStart(2, "0")}`;
+
+  const tone =
+    elapsed >= 12 * 60
+      ? "border-[#b8331d] bg-[#fff1ec]"
+      : elapsed >= 8 * 60
+        ? "border-[#d99100] bg-[#fff7e3]"
+        : "border-hairline bg-white";
+
+  const timeColor =
+    elapsed >= 12 * 60
+      ? "text-[#b8331d]"
+      : elapsed >= 8 * 60
+        ? "text-[#a06800]"
+        : "text-ink";
+
+  const totalQty = lines.reduce((acc, l) => acc + l.quantity, 0);
+
+  const submit = () => {
+    setErrorMsg(null);
+    const fd = new FormData();
+    fd.append("orderId", ticket.orderId);
+    // Sent for owner/manager whose role doesn't lock the station.
+    // Ignored server-side when the caller's role already forces one.
+    fd.append("station", station);
+    startTransition(async () => {
+      const r = await markOrderReadyAtStation(fd);
+      if (!r.ok) setErrorMsg(r.error);
+    });
+  };
+
+  if (lines.length === 0) return null;
+
+  return (
+    <article className={`rounded-lg border-2 flex flex-col ${tone}`}>
+      <header className="px-4 pt-4 pb-3 flex items-baseline justify-between gap-3 border-b border-hairline">
+        <div className="min-w-0 flex items-baseline gap-2 flex-wrap">
+          <h3 className="text-tagline font-display font-semibold leading-none">
+            Masa {ticket.tableCode}
+          </h3>
+          {ticket.tableLabel ? (
+            <span className="text-caption text-ink-muted truncate">
+              · {ticket.tableLabel}
+            </span>
+          ) : null}
+        </div>
+        <span
+          className={`text-tagline font-display font-semibold tabular-nums leading-none ${timeColor}`}
+        >
+          {elapsedLabel}
+        </span>
+      </header>
+
+      <ul className="px-4 py-3 flex flex-col gap-2.5">
+        {lines.map((l) => (
+          <li key={l.id} className="flex items-start gap-3">
+            <span className="shrink-0 text-lead font-display font-semibold tabular-nums text-ink min-w-[2ch]">
+              {l.quantity}×
+            </span>
+            <div className="flex-1 min-w-0">
+              <p className="text-body text-ink leading-tight">{l.name}</p>
+              {l.selections.length > 0 ? (
+                <p className="text-fine text-ink-80 mt-0.5">
+                  {l.selections
+                    .map((s) => `${s.groupName}: ${s.choiceLabel}`)
+                    .join(" · ")}
+                </p>
+              ) : null}
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {ticket.notes ? (
+        <div className="mx-4 mb-3 text-fine text-ink-80 bg-canvas border border-hairline rounded-md p-2">
+          <span className="font-medium">Notă:</span> {ticket.notes}
+        </div>
+      ) : null}
+
+      <div className="px-4 pb-3 flex items-center justify-between gap-2 text-fine text-ink-muted border-t border-hairline pt-2.5">
+        <span>
+          {totalQty} {totalQty === 1 ? "articol" : "articole"}
+        </span>
+        <span className="tabular-nums">
+          {(ticket.totalBani / 100).toLocaleString(locale, {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}{" "}
+          {currency.toUpperCase()}
+        </span>
+      </div>
+
+      {errorMsg ? (
+        <p className="px-4 pb-2 text-fine text-[#b8331d]">{errorMsg}</p>
+      ) : null}
+
+      <button
+        type="button"
+        disabled={busy}
+        onClick={submit}
+        className="m-3 mt-0 h-14 rounded-md bg-[#1f7a3a] hover:bg-[#1a6831] text-white text-lead font-display font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 active:scale-[0.99] transition-transform"
+      >
+        <CheckCircle2 size={22} strokeWidth={2} />
+        {busy ? "Trimit…" : "GATA"}
+      </button>
+    </article>
+  );
+}

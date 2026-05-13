@@ -14,20 +14,31 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
+  BellRing,
+  Check,
+  ChefHat,
+  ChevronDown,
+  ChevronUp,
   CircleCheck,
+  Clock,
+  GlassWater,
   Hand,
+  Martini,
   Receipt,
   UtensilsCrossed,
   Users,
 } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/browser";
+import { markOrderReadyAtStation } from "@/lib/orders/kitchen-actions";
+import { markStationServed } from "@/lib/orders/serve-actions";
 import {
   claimNotification,
   resolveNotification,
 } from "@/lib/staff/actions";
 import type {
   StaffNotification,
+  StaffOrderLine,
   StaffTable,
 } from "@/lib/staff/notifications";
 
@@ -35,6 +46,10 @@ type Props = {
   restaurantId: string;
   initialNotifications: StaffNotification[];
   initialTables: StaffTable[];
+  // When false, this restaurant has no bartender — the waiter closes the
+  // bar leg of each order from this view. The cards expose a "Bar gata"
+  // tap target so the workflow stays in one screen.
+  hasBarStaff: boolean;
 };
 
 // Pleasant chime synthesized on the fly — no asset bundle, no 404s.
@@ -74,25 +89,117 @@ function vibrate() {
   }
 }
 
+// Per-station readiness derived from the notification payload.
+//
+// Each station GATA press patches the order_placed payload with
+// kitchen_ready / bar_ready (and a timestamp). The order is "fully
+// ready" when every station that has lines on it is ready — i.e. one
+// station of items means a single GATA suffices, mixed orders need
+// both stations to close before the green "deliver now" state kicks in.
+//
+// `order_ready` rows (the rare fallback path when order_placed was
+// already resolved) collapse straight to fully-ready.
+export type ReadyState = {
+  kitchen: boolean;
+  bar: boolean;
+  kitchenServed: boolean;
+  barServed: boolean;
+  kitchenInOrder: boolean;
+  barInOrder: boolean;
+  any: boolean;
+  full: boolean;
+};
+
+function getReadyState(n: StaffNotification): ReadyState {
+  const p = (n.payload as Record<string, unknown> | null) ?? {};
+  const isLegacyReady = p.ready === true || n.type === "order_ready";
+  const kitchen = p.kitchen_ready === true || isLegacyReady;
+  const bar = p.bar_ready === true || isLegacyReady;
+  const kitchenServed = p.kitchen_served === true;
+  const barServed = p.bar_served === true;
+
+  // Counts from place.ts let us tell which stations the order *needs*.
+  // Fallback when missing: rely on whichever station has activity.
+  const kitchenCount =
+    typeof p.kitchen_count === "number" ? p.kitchen_count : NaN;
+  const barCount = typeof p.bar_count === "number" ? p.bar_count : NaN;
+  const kitchenInOrder = Number.isFinite(kitchenCount)
+    ? kitchenCount > 0
+    : kitchen || kitchenServed;
+  const barInOrder = Number.isFinite(barCount)
+    ? barCount > 0
+    : bar || barServed;
+
+  const requirementsMet =
+    (!kitchenInOrder || kitchen) && (!barInOrder || bar);
+  const hasAnyStation = kitchenInOrder || barInOrder;
+  const full = isLegacyReady || (hasAnyStation && requirementsMet);
+
+  return {
+    kitchen,
+    bar,
+    kitchenServed,
+    barServed,
+    kitchenInOrder,
+    barInOrder,
+    any: kitchen || bar,
+    full,
+  };
+}
+
+// Keys used to dedupe chime + vibrate across refreshes. We ping once on
+// every state change worth alerting on: new notification, bar transition,
+// kitchen transition, full-ready transition. We don't ping on served
+// transitions — that's the waiter's own action.
+function readyKeys(n: StaffNotification): string[] {
+  const r = getReadyState(n);
+  const keys = [n.id];
+  if (r.kitchen) keys.push(`${n.id}:kitchen`);
+  if (r.bar) keys.push(`${n.id}:bar`);
+  if (r.full) keys.push(`${n.id}:full`);
+  return keys;
+}
+
 export function FloorLive({
   restaurantId,
   initialNotifications,
   initialTables,
+  hasBarStaff,
 }: Props) {
   const router = useRouter();
   const [notifications, setNotifications] = useState(initialNotifications);
   const [tables] = useState(initialTables);
   const [now, setNow] = useState(() => Date.now());
 
-  // Keep a ref to the latest known notification IDs so the realtime handler
-  // can decide whether an event is genuinely new (vs an echo of our own
-  // optimistic insert).
-  const knownIds = useRef(new Set(initialNotifications.map((n) => n.id)));
+  // Keys we've already chimed on. Each refresh, we compute the current
+  // keys via readyKeys(n) and ping once if any new key shows up. This
+  // covers: new notification arrival, bar-ready transition, kitchen-
+  // ready transition, full-ready transition — every state change the
+  // waiter cares about, deduped across realtime echoes.
+  const seenKeys = useRef(
+    new Set(initialNotifications.flatMap(readyKeys))
+  );
 
-  // Update notifications when the server re-fetches (router.refresh).
   useEffect(() => {
     setNotifications(initialNotifications);
-    knownIds.current = new Set(initialNotifications.map((n) => n.id));
+
+    let pinged = false;
+    const ping = () => {
+      if (pinged) return;
+      pinged = true;
+      playChime();
+      vibrate();
+    };
+
+    const nextKeys = new Set<string>();
+    for (const n of initialNotifications) {
+      for (const k of readyKeys(n)) {
+        nextKeys.add(k);
+        if (!seenKeys.current.has(k)) ping();
+      }
+    }
+
+    seenKeys.current = nextKeys;
   }, [initialNotifications]);
 
   // Tick once a second so the relative-time labels stay fresh.
@@ -135,17 +242,10 @@ export function FloorLive({
             table: "notifications",
             filter: `restaurant_id=eq.${restaurantId}`,
           },
-          (payload) => {
-            if (payload.eventType === "INSERT") {
-              const row = payload.new as { id?: string };
-              if (!row.id) return;
-              if (!knownIds.current.has(row.id)) {
-                knownIds.current.add(row.id);
-                playChime();
-                vibrate();
-              }
-            }
-            // For all event types, let the server re-fetch authoritative state.
+          () => {
+            // Authoritative state comes from the server re-fetch. The
+            // useEffect on initialNotifications above handles chime +
+            // vibrate exactly once per new-or-newly-ready card.
             router.refresh();
           }
         )
@@ -181,6 +281,7 @@ export function FloorLive({
       <NotificationFeed
         notifications={notifications}
         nowMs={now}
+        hasBarStaff={hasBarStaff}
         onChanged={() => router.refresh()}
       />
 
@@ -215,10 +316,12 @@ export function FloorLive({
 function NotificationFeed({
   notifications,
   nowMs,
+  hasBarStaff,
   onChanged,
 }: {
   notifications: StaffNotification[];
   nowMs: number;
+  hasBarStaff: boolean;
   onChanged: () => void;
 }) {
   if (notifications.length === 0) {
@@ -234,8 +337,17 @@ function NotificationFeed({
     );
   }
 
-  // Pending first, then claimed.
+  // Fully-ready cards (food / drinks waiting to be picked up) jump to
+  // the very top — most time-sensitive. Partially-ready (one station
+  // done, the other still cooking) come next so the waiter can grab
+  // what's available without waiting. Plain alerts after that.
+  // Within each tier: pending before claimed, oldest first.
   const sorted = [...notifications].sort((a, b) => {
+    const ra = getReadyState(a);
+    const rb = getReadyState(b);
+    const tierA = ra.full ? 0 : ra.any ? 1 : 2;
+    const tierB = rb.full ? 0 : rb.any ? 1 : 2;
+    if (tierA !== tierB) return tierA - tierB;
     if (a.status === b.status) {
       return a.createdAt < b.createdAt ? -1 : 1;
     }
@@ -253,6 +365,7 @@ function NotificationFeed({
             key={n.id}
             notification={n}
             nowMs={nowMs}
+            hasBarStaff={hasBarStaff}
             onChanged={onChanged}
           />
         ))}
@@ -264,14 +377,22 @@ function NotificationFeed({
 function NotificationCard({
   notification: n,
   nowMs,
+  hasBarStaff,
   onChanged,
 }: {
   notification: StaffNotification;
   nowMs: number;
+  hasBarStaff: boolean;
   onChanged: () => void;
 }) {
   const [busy, startTransition] = useTransition();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  // Optimistic local flags so a tapped pill updates instantly; the
+  // realtime refresh confirms the canonical state within ~1s.
+  const [barClosedLocal, setBarClosedLocal] = useState(false);
+  const [kitchenServedLocal, setKitchenServedLocal] = useState(false);
+  const [barServedLocal, setBarServedLocal] = useState(false);
 
   const elapsed = Math.max(
     0,
@@ -281,9 +402,26 @@ function NotificationCard({
   const seconds = elapsed % 60;
   const elapsedLabel = `${minutes}:${seconds.toString().padStart(2, "0")}`;
 
+  // Per-station readiness lives in the notification payload now —
+  // each card transitions through: new → bar-or-kitchen-ready → full.
+  // We render one row per physical order and never spawn a duplicate.
+  const isPlaced = n.type === "order_placed";
+  const ready = getReadyState(n);
+  const isReady = ready.full;
+  // "Fresh order" = nothing closed yet AND this is an order_placed row.
+  const isOrder = isPlaced && !ready.any;
+  // Partial ready = exactly one station has closed, and the order
+  // actually needs both. (Single-station orders skip this state and
+  // go straight to full.)
+  const isPartialReady =
+    !ready.full &&
+    ready.any &&
+    ((ready.kitchen && ready.barInOrder && !ready.bar) ||
+      (ready.bar && ready.kitchenInOrder && !ready.kitchen));
   const isPending = n.status === "pending";
-  const isUrgent = isPending && elapsed > 120;
-  const isOrder = n.type === "order_placed";
+  const isUrgent = isPending && elapsed > 120 && !isReady;
+  const hasLines =
+    (isPlaced || n.type === "order_ready") && (n.orderLines?.length ?? 0) > 0;
 
   const total = (n.payload.total_bani as number | undefined) ?? null;
   const paymentMethod = n.payload.payment_method as string | undefined;
@@ -321,27 +459,142 @@ function NotificationCard({
     });
   };
 
+  // "No-bartender" workflow: the waiter taps "Bar gata" after grabbing
+  // the drinks themselves. This patches the order_placed card to mark
+  // bar lines ready. We keep the button live until bar is actually
+  // ready (per-station flag) — the card may already have kitchen
+  // marked, in which case `isOrder` is false but the bar leg still
+  // needs the waiter's tap.
+  const orderId =
+    typeof n.payload.order_id === "string" ? n.payload.order_id : null;
+  const orderBarLines = isPlaced && hasLines
+    ? (n.orderLines ?? []).filter((l) => l.station === "bar")
+    : [];
+  const showBarGataButton =
+    !hasBarStaff &&
+    isPlaced &&
+    isPending &&
+    !ready.bar &&
+    !barClosedLocal &&
+    orderBarLines.length > 0 &&
+    !!orderId;
+
+  const closeBarLeg = () => {
+    if (!orderId) return;
+    setErrorMsg(null);
+    const fd = new FormData();
+    fd.append("orderId", orderId);
+    fd.append("station", "bar");
+    startTransition(async () => {
+      try {
+        const r = await markOrderReadyAtStation(fd);
+        if (!r.ok) {
+          setErrorMsg(r.error);
+          return;
+        }
+        setBarClosedLocal(true);
+        onChanged();
+      } catch {
+        setErrorMsg("Eroare. Încearcă din nou.");
+      }
+    });
+  };
+
+  // Per-station serve. Tapping a green pill (kitchen or bar) marks just
+  // that station as served — the pill disappears, the other one stays.
+  // When the last in-order station gets served, the server resolves
+  // the notification and the whole card leaves the feed.
+  const serveStation = (station: "kitchen" | "bar") => {
+    if (!orderId) return;
+    setErrorMsg(null);
+    const fd = new FormData();
+    fd.append("orderId", orderId);
+    fd.append("station", station);
+    // Optimistic: hide the pill immediately.
+    if (station === "kitchen") setKitchenServedLocal(true);
+    else setBarServedLocal(true);
+    startTransition(async () => {
+      try {
+        const r = await markStationServed(fd);
+        if (!r.ok) {
+          // Roll back the optimistic flag on failure.
+          if (station === "kitchen") setKitchenServedLocal(false);
+          else setBarServedLocal(false);
+          setErrorMsg(r.error);
+          return;
+        }
+        onChanged();
+      } catch {
+        if (station === "kitchen") setKitchenServedLocal(false);
+        else setBarServedLocal(false);
+        setErrorMsg("Eroare. Încearcă din nou.");
+      }
+    });
+  };
+
+  // Effective served state for rendering (server truth | optimistic).
+  const kitchenServedEff = ready.kitchenServed || kitchenServedLocal;
+  const barServedEff = ready.barServed || barServedLocal;
+
+  // Claim gate: a waiter must Preiau the order before they can act on
+  // any station pill. This enforces ownership / accountability — only
+  // the person who took responsibility for the table closes its legs.
+  //
+  // Note: `n.status` transitions pending → claimed once the waiter taps
+  // Preiau, so we must NOT also require `isPending` here — that'd lock
+  // the pills the moment after claim. The active feed only ever
+  // contains pending+claimed rows (resolved ones are filtered upstream).
+  const isClaimed = !!n.claimedBy;
+  const serveAllowed = isClaimed;
+
+  // Does the card surface any tappable pill IF the waiter were to claim
+  // right now? Used to decide whether to nudge for Preiau.
+  const hasActionableIfClaimed =
+    (ready.kitchen && !kitchenServedEff) ||
+    (ready.bar && !barServedEff) ||
+    (!hasBarStaff &&
+      !ready.bar &&
+      !barClosedLocal &&
+      ready.barInOrder &&
+      !barServedEff);
+  const needsClaimPrompt =
+    (isPlaced || n.type === "order_ready") &&
+    !isClaimed &&
+    hasActionableIfClaimed;
+
   return (
     <article
       className={`rounded-lg p-4 border transition-colors ${
         isUrgent
           ? "bg-[#3a1a14] border-[#b8331d]/60 animate-pulse-soft"
-          : isPending
-            ? "bg-white/[0.06] border-white/15"
-            : "bg-white/[0.03] border-white/10"
+          : isReady && isPending
+            ? "bg-[#103a1a] border-[#1f7a3a]/70"
+            : isPartialReady && isPending
+              ? "bg-[#0d2a3a] border-[#7dd3fc]/40"
+              : isPending
+                ? "bg-white/[0.06] border-white/15"
+                : "bg-white/[0.03] border-white/10"
       }`}
     >
       <div className="flex items-start gap-3">
         <div
           className={`shrink-0 size-11 rounded-md flex items-center justify-center ${
             isPending
-              ? isOrder
-                ? "bg-[#f6c453]/25 text-[#f6c453]"
-                : "bg-action/20 text-action-on-dark"
+              ? isReady
+                ? "bg-[#1f7a3a]/30 text-[#7ed99a]"
+                : isPartialReady
+                  ? "bg-[#7dd3fc]/20 text-[#7dd3fc]"
+                  : isOrder
+                    ? "bg-[#f6c453]/25 text-[#f6c453]"
+                    : "bg-action/20 text-action-on-dark"
               : "bg-white/10 text-white/60"
           }`}
         >
-          {isOrder ? (
+          {isReady ? (
+            <BellRing size={20} strokeWidth={1.75} />
+          ) : isPartialReady ? (
+            <BellRing size={20} strokeWidth={1.75} />
+          ) : isOrder ? (
             <UtensilsCrossed size={20} strokeWidth={1.75} />
           ) : (
             <Receipt size={20} strokeWidth={1.75} />
@@ -367,49 +620,84 @@ function NotificationCard({
             </span>
           </div>
 
-          <p className="text-caption text-white/70 mt-0.5">
-            {isOrder ? (
-              <>
-                <span className="font-medium text-white">Comandă nouă</span>
-                {total != null ? (
-                  <>
-                    {" · "}
-                    {(total / 100).toLocaleString("ro-RO", {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}{" "}
-                    lei
-                  </>
-                ) : null}
-                {itemCount != null ? (
-                  <>
-                    {" · "}
-                    {itemCount} {itemCount === 1 ? "articol" : "articole"}
-                  </>
-                ) : null}
-                {kitchenCount != null && barCount != null && (kitchenCount > 0 || barCount > 0) ? (
-                  <span className="text-white/50">
-                    {" "}
-                    ({kitchenCount > 0 ? `${kitchenCount} bucătărie` : ""}
-                    {kitchenCount > 0 && barCount > 0 ? " · " : ""}
-                    {barCount > 0 ? `${barCount} bar` : ""})
-                  </span>
-                ) : null}
-              </>
-            ) : total != null ? (
-              <>
-                {(total / 100).toLocaleString("ro-RO", {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}{" "}
-                lei
-                {paymentMethod ? ` · ${paymentMethod === "card" ? "card" : "cash"}` : ""}
-              </>
-            ) : (
-              <>Cere nota</>
-            )}
-            {note ? <span className="text-white/50"> · „{note}"</span> : null}
-          </p>
+          {/* For check_requested / cere nota: keep the existing one-line
+              summary. For order_placed / order_ready: drop the verbose
+              status text and let the pills below speak. */}
+          {!isPlaced && n.type !== "order_ready" ? (
+            <p className="text-caption text-white/70 mt-0.5">
+              {total != null ? (
+                <>
+                  {(total / 100).toLocaleString("ro-RO", {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{" "}
+                  lei
+                  {paymentMethod
+                    ? ` · ${paymentMethod === "card" ? "card" : "cash"}`
+                    : ""}
+                </>
+              ) : (
+                <>Cere nota</>
+              )}
+              {note ? (
+                <span className="text-white/50"> · „{note}"</span>
+              ) : null}
+            </p>
+          ) : null}
+
+          {/* Brief one-liner for fresh orders before any station closes
+              — gives the waiter the price/item count at a glance. */}
+          {isOrder ? (
+            <p className="text-caption text-white/70 mt-0.5">
+              <span className="font-medium text-white">Comandă nouă</span>
+              {total != null ? (
+                <>
+                  {" · "}
+                  {(total / 100).toLocaleString("ro-RO", {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{" "}
+                  lei
+                </>
+              ) : null}
+              {itemCount != null ? (
+                <>
+                  {" · "}
+                  {itemCount}{" "}
+                  {itemCount === 1 ? "articol" : "articole"}
+                </>
+              ) : null}
+              {note ? (
+                <span className="text-white/50"> · „{note}"</span>
+              ) : null}
+            </p>
+          ) : null}
+
+          {/* Once any station has closed (or both have), pills replace
+              the text status. Tiny info row keeps total + items handy. */}
+          {(isPlaced || n.type === "order_ready") && ready.any ? (
+            <p className="text-caption text-white/60 mt-0.5">
+              {itemCount != null ? (
+                <>
+                  {itemCount}{" "}
+                  {itemCount === 1 ? "articol" : "articole"}
+                </>
+              ) : null}
+              {itemCount != null && total != null ? " · " : ""}
+              {total != null ? (
+                <>
+                  {(total / 100).toLocaleString("ro-RO", {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{" "}
+                  lei
+                </>
+              ) : null}
+              {note ? (
+                <span className="text-white/50"> · „{note}"</span>
+              ) : null}
+            </p>
+          ) : null}
 
           {n.status === "claimed" ? (
             <p className="text-fine text-action-on-dark mt-1">
@@ -423,8 +711,81 @@ function NotificationCard({
         </div>
       </div>
 
+      {/* Station pills — the live status AND the action target.
+          - gray pending  : informational, not tappable
+          - yellow (no-bartender bar pending) : tap → bar marked ready
+          - green ready   : tap → mark this station served. Pill then
+                            disappears; if it was the last station, the
+                            whole card resolves and leaves the feed.
+          A pill that's been served is hidden entirely so the waiter
+          sees only what's left to do.
+
+          Single-station orders show one full-width pill; mixed orders
+          show two side-by-side, with served sides collapsing. */}
+      {(() => {
+        const showKitchen = ready.kitchenInOrder && !kitchenServedEff;
+        const showBar = ready.barInOrder && !barServedEff;
+        if (!isPlaced && n.type !== "order_ready") return null;
+        if (!showKitchen && !showBar) return null;
+        const barIsReady = ready.bar || barClosedLocal;
+        const barNeedsWaiterTap =
+          !hasBarStaff && !ready.bar && !barClosedLocal && ready.barInOrder;
+        return (
+          <div
+            className={`mt-3 grid gap-2 ${
+              showKitchen && showBar ? "grid-cols-2" : "grid-cols-1"
+            }`}
+          >
+            {showKitchen ? (
+              <StationPill
+                station="kitchen"
+                ready={ready.kitchen}
+                onServe={
+                  ready.kitchen && serveAllowed
+                    ? () => serveStation("kitchen")
+                    : null
+                }
+                busy={busy}
+              />
+            ) : null}
+            {showBar ? (
+              <StationPill
+                station="bar"
+                ready={barIsReady}
+                onServe={
+                  barIsReady && serveAllowed
+                    ? () => serveStation("bar")
+                    : null
+                }
+                needsBarTap={barNeedsWaiterTap}
+                tapToReady={
+                  barNeedsWaiterTap && serveAllowed && !!orderId
+                    ? closeBarLeg
+                    : null
+                }
+                busy={busy}
+              />
+            ) : null}
+          </div>
+        );
+      })()}
+
+      {/* Claim nudge — appears only when something is actionable and the
+          waiter hasn't taken the order yet. Tells them exactly what to
+          do next without burying the workflow in tooltips. */}
+      {needsClaimPrompt ? (
+        <p className="mt-2 text-fine text-[#f6c453] flex items-center justify-center gap-1.5">
+          <Hand size={12} strokeWidth={2} />
+          Apasă „Preiau" pentru a putea servi
+        </p>
+      ) : null}
+
+      {hasLines && expanded ? (
+        <OrderLinesPanel lines={n.orderLines ?? []} />
+      ) : null}
+
       <div className="flex flex-wrap gap-2 mt-3">
-        {isPending ? (
+        {isPending && !n.claimedBy ? (
           <button
             type="button"
             disabled={busy}
@@ -435,17 +796,246 @@ function NotificationCard({
             Preiau
           </button>
         ) : null}
-        <button
-          type="button"
-          disabled={busy}
-          onClick={resolve}
-          className="inline-flex items-center gap-1.5 h-10 px-4 rounded-pill bg-white/10 text-white text-caption font-medium hover:bg-white/15 disabled:opacity-60"
-        >
-          <CircleCheck size={15} strokeWidth={1.75} />
-          {isOrder ? "Servit" : "Plată finalizată"}
-        </button>
+        {hasLines ? (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            className="inline-flex items-center gap-1.5 h-10 px-4 rounded-pill bg-white/10 text-white text-caption font-medium hover:bg-white/15"
+          >
+            {expanded ? (
+              <ChevronUp size={15} strokeWidth={1.75} />
+            ) : (
+              <ChevronDown size={15} strokeWidth={1.75} />
+            )}
+            {expanded ? "Ascunde detalii" : "Vezi comanda"}
+          </button>
+        ) : null}
+        {/* Resolve action only for non-order notifications (the bill
+            request "Cere nota"). Order cards close via the green
+            banner-button above, which is gated on full readiness — no
+            chance of accidentally dismissing food that isn't ready. */}
+        {!isPlaced && n.type !== "order_ready" ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={resolve}
+            className="inline-flex items-center gap-1.5 h-10 px-4 rounded-pill bg-white/10 text-white text-caption font-medium hover:bg-white/15 disabled:opacity-60"
+          >
+            <CircleCheck size={15} strokeWidth={1.75} />
+            Plată finalizată
+          </button>
+        ) : null}
       </div>
     </article>
+  );
+}
+
+// -----------------------------------------------------------------
+// Order-lines panel — bar first, kitchen second.
+//
+// Most table-service flows expect drinks to arrive before food. When the
+// waiter doubles as the bartender (small restaurants, no dedicated bar
+// staff), they need to know at a glance: "grab these from the fridge,
+// then come back for the plates". Hence the explicit Bar/Bucătărie
+// grouping with bar on top and a hint banner.
+// -----------------------------------------------------------------
+
+function OrderLinesPanel({ lines }: { lines: StaffOrderLine[] }) {
+  const bar = lines.filter((l) => l.station === "bar");
+  const kitchen = lines.filter((l) => l.station === "kitchen");
+
+  return (
+    <div className="mt-3 rounded-md border border-white/10 bg-black/20 overflow-hidden">
+      {bar.length > 0 && kitchen.length > 0 ? (
+        <p className="text-fine text-[#f6c453] bg-[#f6c453]/10 px-3 py-1.5 border-b border-white/10">
+          Bauturile întâi, apoi mâncarea.
+        </p>
+      ) : null}
+
+      {bar.length > 0 ? (
+        <StationGroup
+          title="Bar"
+          icon={<GlassWater size={14} strokeWidth={1.75} />}
+          accent="text-[#7dd3fc]"
+          lines={bar}
+        />
+      ) : null}
+
+      {kitchen.length > 0 ? (
+        <StationGroup
+          title="Bucătărie"
+          icon={<UtensilsCrossed size={14} strokeWidth={1.75} />}
+          accent="text-[#f6c453]"
+          lines={kitchen}
+          divider={bar.length > 0}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function StationGroup({
+  title,
+  icon,
+  accent,
+  lines,
+  divider = false,
+}: {
+  title: string;
+  icon: React.ReactNode;
+  accent: string;
+  lines: StaffOrderLine[];
+  divider?: boolean;
+}) {
+  return (
+    <div className={divider ? "border-t border-white/10" : ""}>
+      <div
+        className={`flex items-center gap-1.5 px-3 pt-2 pb-1 text-fine uppercase tracking-wider ${accent}`}
+      >
+        {icon}
+        {title} ({lines.reduce((acc, l) => acc + l.quantity, 0)})
+      </div>
+      <ul className="px-3 pb-2.5 flex flex-col gap-1">
+        {lines.map((l) => (
+          <li key={l.id} className="text-caption text-white/90">
+            <span className="tabular-nums text-white/60 mr-2">{l.quantity}×</span>
+            <span className="font-medium">{l.name}</span>
+            {l.selections.length > 0 ? (
+              <span className="text-white/55">
+                {" "}
+                · {l.selections.map((s) => s.choiceLabel).join(", ")}
+              </span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// -----------------------------------------------------------------
+// StationPill — the heart of the floor card. Status AND action in one:
+//
+//   pending (informational)  — gray clock, "Bar pregătește". Inert.
+//   tap-to-mark-ready        — yellow, only used by the no-bartender bar
+//                              flow. Tap = "I took the drinks from the
+//                              fridge". Pill then flips to green ready.
+//   ready (tap to serve)     — solid green, big check, "BAR GATA" with
+//                              "servește" hint. The entire pill is a
+//                              tap target. Tap = "I delivered it" →
+//                              parent hides the pill.
+//
+// Served pills are hidden by the parent — they don't render at all. The
+// waiter sees only what's still pending or waiting to be delivered.
+// -----------------------------------------------------------------
+function StationPill({
+  station,
+  ready,
+  onServe,
+  needsBarTap,
+  tapToReady,
+  busy,
+}: {
+  station: "kitchen" | "bar";
+  ready: boolean;
+  // Provided iff `ready === true` AND the waiter is allowed to act
+  // (order claimed). Tapping the green pill calls this to mark the
+  // station served.
+  onServe?: (() => void) | null;
+  // True for the no-bartender bar in pending state. Drives the visual
+  // (yellow). The pill is only INTERACTIVE if `tapToReady` is also set
+  // — otherwise it renders as a display-only yellow tag, waiting for
+  // the waiter to claim the order.
+  needsBarTap?: boolean;
+  tapToReady?: (() => void) | null;
+  busy?: boolean;
+}) {
+  const isBar = station === "bar";
+  const StationIcon = isBar ? Martini : ChefHat;
+  const label = isBar ? "Bar" : "Bucătărie";
+
+  // Ready + tap-to-serve: the dominant interactive state.
+  if (ready && onServe) {
+    return (
+      <button
+        type="button"
+        disabled={busy}
+        onClick={onServe}
+        className="flex flex-col items-center justify-center gap-0.5 h-16 rounded-md bg-[#1f7a3a] hover:bg-[#1a6831] disabled:opacity-60 text-white active:scale-[0.98] transition-transform"
+        title={`Apasă după ce servești ${label.toLowerCase()}`}
+      >
+        <span className="font-display font-semibold uppercase tracking-wider text-caption flex items-center gap-1.5 leading-none">
+          <Check size={18} strokeWidth={2.75} />
+          {label} gata
+        </span>
+        <span className="text-fine text-white/80 uppercase tracking-wider leading-none">
+          apasă după ce servești
+        </span>
+      </button>
+    );
+  }
+
+  // Ready but locked (no claim yet): green display only — communicates
+  // "this is ready" without offering the serve action prematurely.
+  if (ready) {
+    return (
+      <div className="flex items-center justify-center gap-2 h-16 rounded-md bg-[#1f7a3a]/25 border-2 border-[#1f7a3a]/60 text-[#9ce0b3]">
+        <Check size={20} strokeWidth={2.75} />
+        <span className="font-display font-semibold uppercase tracking-wider text-caption">
+          {label} gata
+        </span>
+      </div>
+    );
+  }
+
+  // No-bartender bar awaiting waiter pickup. Interactive variant.
+  if (needsBarTap && tapToReady) {
+    return (
+      <button
+        type="button"
+        disabled={busy}
+        onClick={tapToReady}
+        className="flex flex-col items-center justify-center gap-0.5 h-16 rounded-md bg-[#f6c453]/15 border-2 border-[#f6c453]/55 text-[#f6c453] disabled:opacity-60 hover:bg-[#f6c453]/25 active:scale-[0.98] transition-transform"
+        title="Apasă când iei băuturile"
+      >
+        <span className="font-display font-semibold uppercase tracking-wider text-caption flex items-center gap-1.5 leading-none">
+          <StationIcon size={18} strokeWidth={1.75} />
+          Apasă · {label}
+        </span>
+        <span className="text-fine text-[#f6c453]/80 uppercase tracking-wider leading-none">
+          când iei băuturile
+        </span>
+      </button>
+    );
+  }
+
+  // No-bartender bar but locked (no claim): yellow display only.
+  if (needsBarTap) {
+    return (
+      <div className="flex items-center justify-center gap-2 h-16 rounded-md bg-[#f6c453]/10 border-2 border-[#f6c453]/40 text-[#f6c453]/85">
+        <StationIcon size={20} strokeWidth={1.75} />
+        <span className="font-display font-semibold uppercase tracking-wider text-caption">
+          {label}
+        </span>
+        <span className="text-fine text-[#f6c453]/65 normal-case tracking-normal font-normal">
+          de ridicat
+        </span>
+      </div>
+    );
+  }
+
+  // Pending: gray, inert, just status.
+  return (
+    <div className="flex items-center justify-center gap-2 h-16 rounded-md bg-white/[0.04] border-2 border-white/10 text-white/55">
+      <Clock size={20} strokeWidth={1.75} />
+      <span className="font-display font-semibold uppercase tracking-wider text-caption">
+        {label}
+      </span>
+      <span className="text-fine text-white/40 normal-case tracking-normal font-normal">
+        pregătește
+      </span>
+    </div>
   );
 }
 

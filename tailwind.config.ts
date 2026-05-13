@@ -61,7 +61,7 @@ const config: Config = {
       },
       spacing: {
         section: "80px",
-        nav: "44px",
+        nav: "64px",
         subnav: "52px",
         bar: "64px",
       },

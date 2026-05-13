@@ -1,17 +1,43 @@
-export default function KitchenDisplay() {
+import { redirect } from "next/navigation";
+
+import { KitchenLive } from "@/components/staff/KitchenLive";
+import { getActiveMembership } from "@/lib/auth/current";
+import { listKitchenTickets } from "@/lib/orders/kitchen";
+import { createClient } from "@/lib/supabase/server";
+
+export const dynamic = "force-dynamic";
+
+// Hard gate: only kitchen (and oversight roles) ever see kitchen tickets.
+// Bar staff are routed to /dashboard/bar instead.
+const KITCHEN_ROLES = new Set(["owner", "manager", "kitchen"]);
+
+export default async function KitchenDisplayPage() {
+  const active = await getActiveMembership();
+  if (!active) redirect("/dashboard/no-access");
+  if (!KITCHEN_ROLES.has(active.role)) {
+    // Bar role landing here by mistake bounces to their own board.
+    if (active.role === "bar") redirect("/dashboard/bar");
+    redirect("/dashboard");
+  }
+
+  const supabase = createClient();
+  const { data: rest } = await supabase
+    .from("restaurants")
+    .select("currency, locale")
+    .eq("id", active.restaurant_id)
+    .maybeSingle();
+  const currency = rest?.currency ?? "ron";
+  const locale = rest?.locale ?? "ro-RO";
+
+  const tickets = await listKitchenTickets(active.restaurant_id, "kitchen");
+
   return (
-    <div className="flex flex-col gap-6">
-      <h2>Kitchen display</h2>
-      <p className="text-lead text-ink-80">
-        Tablet-friendly. Shows paid orders only. Realtime via Supabase, station filter for kitchen/bar — wired up in the orders feature spec.
-      </p>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {[1, 2, 3].map((i) => (
-          <div key={i} className="bg-canvas border border-hairline rounded-lg p-6 text-ink-muted min-h-[200px]">
-            Order slot {i} (empty)
-          </div>
-        ))}
-      </div>
-    </div>
+    <KitchenLive
+      restaurantId={active.restaurant_id}
+      station="kitchen"
+      initialTickets={tickets}
+      currency={currency}
+      locale={locale}
+    />
   );
 }

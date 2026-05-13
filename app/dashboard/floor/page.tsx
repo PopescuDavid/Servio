@@ -7,6 +7,7 @@ import {
   listActiveNotifications,
   listTablesWithPending,
 } from "@/lib/staff/notifications";
+import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,14 @@ export default async function FloorPage() {
   const active = await getActiveMembership();
   if (!active) redirect("/dashboard/no-access");
   if (!FLOOR_ROLES.has(active.role)) redirect("/dashboard");
+
+  const supabase = createClient();
+  const { data: rest } = await supabase
+    .from("restaurants")
+    .select("has_bar_staff")
+    .eq("id", active.restaurant_id)
+    .maybeSingle();
+  const hasBarStaff = rest?.has_bar_staff ?? true;
 
   const [notifications, tables] = await Promise.all([
     listActiveNotifications(active.restaurant_id),
@@ -40,6 +49,7 @@ export default async function FloorPage() {
         restaurantId={active.restaurant_id}
         initialNotifications={notifications}
         initialTables={tables}
+        hasBarStaff={hasBarStaff}
       />
     </div>
   );

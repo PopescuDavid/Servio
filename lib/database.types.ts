@@ -734,6 +734,7 @@ export type Database = {
           country_code: string
           created_at: string
           currency: string
+          has_bar_staff: boolean
           id: string
           is_accepting_orders: boolean
           is_published: boolean
@@ -763,6 +764,7 @@ export type Database = {
           country_code?: string
           created_at?: string
           currency?: string
+          has_bar_staff?: boolean
           id?: string
           is_accepting_orders?: boolean
           is_published?: boolean
@@ -792,6 +794,7 @@ export type Database = {
           country_code?: string
           created_at?: string
           currency?: string
+          has_bar_staff?: boolean
           id?: string
           is_accepting_orders?: boolean
           is_published?: boolean
@@ -1163,7 +1166,11 @@ export type Database = {
     Enums: {
       member_role: "owner" | "manager" | "waiter" | "kitchen" | "bar"
       notification_status: "pending" | "claimed" | "resolved"
-      notification_type: "check_requested" | "help_requested" | "order_placed"
+      notification_type:
+        | "check_requested"
+        | "help_requested"
+        | "order_placed"
+        | "order_ready"
       option_kind: "single" | "multi"
       order_item_status:
         | "pending"
@@ -1315,7 +1322,12 @@ export const Constants = {
     Enums: {
       member_role: ["owner", "manager", "waiter", "kitchen", "bar"],
       notification_status: ["pending", "claimed", "resolved"],
-      notification_type: ["check_requested", "help_requested", "order_placed"],
+      notification_type: [
+        "check_requested",
+        "help_requested",
+        "order_placed",
+        "order_ready",
+      ],
       option_kind: ["single", "multi"],
       order_item_status: [
         "pending",

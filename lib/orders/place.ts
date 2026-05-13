@@ -366,7 +366,7 @@ export async function placeOrder(
     .filter((l) => l.station === "bar")
     .reduce((acc, l) => acc + l.quantity, 0);
 
-  await admin.from("notifications").insert({
+  const { error: notifErr } = await admin.from("notifications").insert({
     restaurant_id: restaurantId,
     table_id: tableId,
     table_session_id: sessionId,
@@ -380,6 +380,17 @@ export async function placeOrder(
       bar_count: barCount,
     },
   });
+  if (notifErr) {
+    // Order is already committed — don't fail the diner. But surface the
+    // failure loudly so the floor view going silent never becomes invisible.
+    // eslint-disable-next-line no-console
+    console.error("[placeOrder] notification insert failed", {
+      orderId,
+      restaurantId,
+      tableId,
+      error: notifErr,
+    });
+  }
 
   // 11) Best-effort push.
   void sendPushToRestaurant(restaurantId, {

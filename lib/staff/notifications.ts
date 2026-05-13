@@ -11,6 +11,21 @@ import type { Database } from "@/lib/database.types";
 
 type NotificationType = Database["public"]["Enums"]["notification_type"];
 type NotificationStatus = Database["public"]["Enums"]["notification_status"];
+type Station = Database["public"]["Enums"]["station"];
+
+export type OrderLineSelection = {
+  groupName: string;
+  choiceLabel: string;
+};
+
+export type StaffOrderLine = {
+  id: string;
+  name: string;
+  quantity: number;
+  station: Station;
+  selections: OrderLineSelection[];
+  lineTotalBani: number;
+};
 
 export type StaffNotification = {
   id: string;
@@ -26,6 +41,10 @@ export type StaffNotification = {
   claimedAt: string | null;
   resolvedAt: string | null;
   createdAt: string;
+  // Populated for `order_placed` AND `order_ready` notifications — the
+  // actual lines the waiter needs to deliver. Bar items must reach the
+  // table before kitchen items, so the UI surfaces this split prominently.
+  orderLines: StaffOrderLine[] | null;
 };
 
 export type StaffTable = {
@@ -62,12 +81,50 @@ export async function listActiveNotifications(
     .in("id", tableIds);
   const tableById = new Map((tables ?? []).map((t) => [t.id, t]));
 
+  // Pull line items for every order_placed / order_ready notification in
+  // one round-trip so the floor view can expand details without a
+  // per-card fetch.
+  const orderIds: string[] = [];
+  for (const n of notifs) {
+    if (n.type !== "order_placed" && n.type !== "order_ready") continue;
+    const oid = (n.payload as Record<string, unknown> | null)?.order_id;
+    if (typeof oid === "string" && oid) orderIds.push(oid);
+  }
+  const linesByOrder = new Map<string, StaffOrderLine[]>();
+  if (orderIds.length > 0) {
+    const { data: items } = await supabase
+      .from("order_items")
+      .select(
+        "id, order_id, name_snapshot, quantity, station, options_snapshot, line_total_bani, created_at"
+      )
+      .in("order_id", orderIds)
+      .order("created_at", { ascending: true });
+    for (const row of items ?? []) {
+      const list = linesByOrder.get(row.order_id) ?? [];
+      list.push({
+        id: row.id,
+        name: row.name_snapshot,
+        quantity: row.quantity,
+        station: row.station,
+        selections: parseSelections(row.options_snapshot),
+        lineTotalBani: row.line_total_bani,
+      });
+      linesByOrder.set(row.order_id, list);
+    }
+  }
+
   // Resolve claimed_by emails for display. Auth.users is not directly
   // selectable from the authenticated client, so we fall back to a
   // best-effort lookup through restaurant_members joined upstream — but
   // we don't have that join in v1. For now we surface a short id slice.
   return notifs.map((n) => {
     const tbl = tableById.get(n.table_id);
+    const payload = (n.payload ?? {}) as Record<string, unknown>;
+    let orderLines: StaffOrderLine[] | null = null;
+    if (n.type === "order_placed" || n.type === "order_ready") {
+      const oid = typeof payload.order_id === "string" ? payload.order_id : null;
+      orderLines = oid ? linesByOrder.get(oid) ?? [] : [];
+    }
     return {
       id: n.id,
       type: n.type,
@@ -76,14 +133,29 @@ export async function listActiveNotifications(
       tableCode: tbl?.code ?? "?",
       tableLabel: tbl?.label ?? null,
       tableSessionId: n.table_session_id,
-      payload: (n.payload ?? {}) as Record<string, unknown>,
+      payload,
       claimedBy: n.claimed_by,
       claimedByEmail: n.claimed_by ? shortId(n.claimed_by) : null,
       claimedAt: n.claimed_at,
       resolvedAt: n.resolved_at,
       createdAt: n.created_at,
+      orderLines,
     };
   });
+}
+
+function parseSelections(raw: unknown): OrderLineSelection[] {
+  if (!Array.isArray(raw)) return [];
+  const out: OrderLineSelection[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const e = entry as Record<string, unknown>;
+    const groupName = typeof e.group_name === "string" ? e.group_name : "";
+    const choiceLabel = typeof e.choice_label === "string" ? e.choice_label : "";
+    if (!choiceLabel) continue;
+    out.push({ groupName, choiceLabel });
+  }
+  return out;
 }
 
 function shortId(uuid: string): string {

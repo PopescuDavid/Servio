@@ -1,12 +1,15 @@
-import Link from "next/link";
-
-import { RestaurantSwitcher } from "@/components/dashboard/RestaurantSwitcher";
-import { SignOutButton } from "@/components/dashboard/SignOutButton";
+import { DashboardNav, type NavItem } from "@/components/dashboard/DashboardNav";
 import {
   getActiveMembership,
   getCurrentUser,
   getMyMemberships,
 } from "@/lib/auth/current";
+
+// Server component — fetches the auth + membership context once per
+// request and hands a fully-resolved nav model to the interactive
+// client component. We compute the navigation items here (cheap, role
+// is already in hand) so the client doesn't need to know the role
+// matrix; it just renders what it's given.
 
 export async function DashboardTopBar() {
   const [user, memberships, active] = await Promise.all([
@@ -15,59 +18,40 @@ export async function DashboardTopBar() {
     getActiveMembership(),
   ]);
 
+  const role = active?.role;
+
+  // Ordered: home/summary → operations (most-used) → config → admin.
+  // Each role only sees the surfaces it can act on.
+  const navItems: NavItem[] = [];
+  if (role && role !== "waiter" && role !== "kitchen" && role !== "bar") {
+    navItems.push({ href: "/dashboard", label: "Sumar", icon: "dashboard" });
+  }
+  if (role === "owner" || role === "manager" || role === "waiter") {
+    navItems.push({ href: "/dashboard/floor", label: "Sala", icon: "floor" });
+  }
+  if (role === "owner" || role === "manager" || role === "kitchen") {
+    navItems.push({
+      href: "/dashboard/kitchen",
+      label: "Bucătărie",
+      icon: "kitchen",
+    });
+  }
+  if (role === "owner" || role === "manager" || role === "bar") {
+    navItems.push({ href: "/dashboard/bar", label: "Bar", icon: "bar" });
+  }
+  if (role === "owner" || role === "manager") {
+    navItems.push({ href: "/dashboard/menu", label: "Meniu", icon: "menu" });
+  }
+  if (role === "owner") {
+    navItems.push({ href: "/dashboard/team", label: "Echipă", icon: "team" });
+  }
+
   return (
-    <header className="h-nav bg-black text-white flex items-center px-6 sticky top-0 z-50">
-      <Link
-        href="/dashboard"
-        className="font-display font-semibold text-[17px] mr-auto flex items-center gap-3"
-      >
-        <span>{active?.restaurant.brand_mark || "◆ Smart Restaurant"}</span>
-        <span className="text-white/40">·</span>
-        <span className="text-white/85">Dashboard</span>
-      </Link>
-
-      {active ? (
-        <nav className="flex gap-4 text-caption text-white/85 mr-6">
-          {active.role !== "waiter" ? (
-            <Link href="/dashboard">Overview</Link>
-          ) : null}
-          {active.role === "owner" ||
-          active.role === "manager" ||
-          active.role === "waiter" ? (
-            <Link href="/dashboard/floor">Sala</Link>
-          ) : null}
-          {active.role === "owner" || active.role === "manager" ? (
-            <Link href="/dashboard/menu">Meniu</Link>
-          ) : null}
-          {active.role === "owner" ? (
-            <Link href="/dashboard/team">Echipă</Link>
-          ) : null}
-          <Link href="/dashboard/kitchen">Kitchen</Link>
-        </nav>
-      ) : null}
-
-      <div className="flex items-center gap-4">
-        {memberships.length > 1 && active ? (
-          <RestaurantSwitcher
-            memberships={memberships}
-            activeId={active.restaurant_id}
-          />
-        ) : null}
-
-        {active ? (
-          <span className="text-fine uppercase tracking-wider px-2 py-1 rounded-sm bg-white/10 text-white">
-            {active.role}
-          </span>
-        ) : null}
-
-        {user ? (
-          <span className="text-caption text-white/70 hidden sm:inline">
-            {user.email}
-          </span>
-        ) : null}
-
-        <SignOutButton />
-      </div>
-    </header>
+    <DashboardNav
+      user={user ? { email: user.email ?? "" } : null}
+      memberships={memberships}
+      active={active}
+      navItems={navItems}
+    />
   );
 }
