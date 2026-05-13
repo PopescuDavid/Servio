@@ -23,6 +23,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { getActiveMembership } from "@/lib/auth/current";
 import { sendPushToRestaurant } from "@/lib/staff/push";
+import { loadSessionBillBySlug } from "@/lib/orders/session-bill";
 import type { Database } from "@/lib/database.types";
 
 const FLOOR_ROLES = new Set<Database["public"]["Enums"]["member_role"]>([
@@ -47,12 +48,8 @@ export async function requestCheck(formData: FormData) {
     return { ok: false as const, error: "Date lipsă." };
   }
 
-  // Optional diner-provided context shown in the staff notification.
-  const totalRaw = formData.get("total_bani");
-  const total =
-    typeof totalRaw === "string" && totalRaw !== ""
-      ? Math.max(0, Math.min(100_000_00, Math.round(Number(totalRaw))))
-      : null;
+  // Display-only fields. NEVER read total/payment from the client — bill
+  // total comes from the DB via loadSessionBillBySlug.
   const paymentMethod = String(formData.get("payment_method") ?? "")
     .trim()
     .slice(0, 16);
@@ -62,41 +59,34 @@ export async function requestCheck(formData: FormData) {
 
   const admin = createAdminClient();
 
-  // Resolve the restaurant by slug — via the published view so an
-  // unpublished restaurant can't be probed for valid table codes.
-  const { data: rest, error: restErr } = await admin
+  const { data: rest } = await admin
     .from("public_restaurants")
     .select("id, name")
     .eq("slug", slug)
     .maybeSingle();
-  if (restErr || !rest || !rest.id) {
+  if (!rest?.id) {
     return { ok: false as const, error: "Restaurant inexistent." };
   }
 
-  // Resolve the table by (restaurant_id, code). citext on `code` makes
-  // matching case-insensitive.
-  const { data: tbl, error: tblErr } = await admin
+  const { data: tbl } = await admin
     .from("tables")
     .select("id, code, label, is_active")
     .eq("restaurant_id", rest.id)
     .eq("code", tableCode)
     .maybeSingle();
-  if (tblErr || !tbl || !tbl.is_active) {
+  if (!tbl || !tbl.is_active) {
     return { ok: false as const, error: "Masa nu există." };
   }
 
-  // Try to attach the active session if one exists. Optional — the notif
-  // works without a session row.
-  const { data: session } = await admin
-    .from("table_sessions")
-    .select("id")
-    .eq("table_id", tbl.id)
-    .eq("status", "active")
-    .maybeSingle();
+  // Authoritative bill — from the DB, not from formData.
+  const bill = await loadSessionBillBySlug(slug, tableCode);
+  if (!bill || bill.orderCount === 0) {
+    return {
+      ok: false as const,
+      error: "Plasează o comandă mai întâi.",
+    };
+  }
 
-  // Throttle: if a pending check_requested exists for this table, no-op.
-  // The unique partial index would reject the insert anyway; surfacing a
-  // friendlier "already-requested" is nicer than a 500.
   const { data: existing } = await admin
     .from("notifications")
     .select("id")
@@ -104,7 +94,6 @@ export async function requestCheck(formData: FormData) {
     .eq("type", "check_requested")
     .eq("status", "pending")
     .maybeSingle();
-
   if (existing) {
     return {
       ok: true as const,
@@ -113,25 +102,25 @@ export async function requestCheck(formData: FormData) {
     };
   }
 
-  const payload: Record<string, string | number> = {};
-  if (total != null) payload.total_bani = total;
+  const payload: Record<string, string | number> = {
+    total_bani: bill.totalBani,
+    item_count: bill.itemCount,
+    order_count: bill.orderCount,
+  };
   if (paymentMethod) payload.payment_method = paymentMethod;
   if (noteRaw) payload.note = noteRaw;
 
   const { error: insErr } = await admin.from("notifications").insert({
     restaurant_id: rest.id,
     table_id: tbl.id,
-    table_session_id: session?.id ?? null,
+    table_session_id: bill.sessionId,
     type: "check_requested",
     status: "pending",
-    // Cast through JSON.parse(JSON.stringify(...)) would also work; this
-    // is cheaper and the runtime shape is already JSON-safe.
     payload: payload as Record<string, string | number> & {
       [key: string]: string | number;
     },
   });
   if (insErr) {
-    // Unique-constraint race with another request — treat as success.
     if (insErr.code === "23505") {
       return {
         ok: true as const,
@@ -142,18 +131,14 @@ export async function requestCheck(formData: FormData) {
     return { ok: false as const, error: "Eroare. Încearcă din nou." };
   }
 
-  // Fire push to all subscribed staff. Best-effort — never block the diner.
   const tableLabel = tbl.label || `Masa ${tbl.code}`;
   const subtitle =
-    total != null
-      ? `${(total / 100).toLocaleString("ro-RO", {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })} lei` +
-        (paymentMethod ? ` · ${paymentMethod === "card" ? "card" : "cash"}` : "")
-      : "Diner solicită nota";
+    `${(bill.totalBani / 100).toLocaleString("ro-RO", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })} lei · ${bill.orderCount} ${bill.orderCount === 1 ? "comandă" : "comenzi"}` +
+    (paymentMethod ? ` · ${paymentMethod === "card" ? "card" : "cash"}` : "");
 
-  // Don't await — push is best-effort.
   void sendPushToRestaurant(rest.id, {
     title: `${tableLabel} cere nota`,
     body: subtitle + (noteRaw ? ` · „${noteRaw}"` : ""),
@@ -213,25 +198,47 @@ export async function resolveNotification(formData: FormData) {
   const userId = (await supabase.auth.getUser()).data.user?.id;
   if (!userId) throw new Error("Neautentificat");
 
-  const now = new Date().toISOString();
-
-  // If not yet claimed, do claim + resolve in one go.
-  const { error } = await supabase
+  // Fetch the notification first to learn its type + session. Resolving a
+  // check_requested notification triggers full settlement (orders→paid,
+  // session→closed); resolving an order_placed just marks the alert handled.
+  const { data: notif } = await supabase
     .from("notifications")
-    .update({
-      status: "resolved",
-      claimed_by: userId,
-      claimed_at: now,
-      resolved_by: userId,
-      resolved_at: now,
-    })
+    .select("id, type, table_session_id, status")
     .eq("id", id)
     .eq("restaurant_id", active.restaurant_id)
-    .in("status", ["pending", "claimed"]);
+    .maybeSingle();
+  if (!notif) {
+    return { ok: false as const, error: "Notificarea nu există." };
+  }
 
-  if (error) throw error;
+  if (notif.type === "check_requested" && notif.table_session_id) {
+    // Atomic: marks every pending_payment order for the session as paid,
+    // closes the session, resolves every pending/claimed notification on it
+    // (including this one). See migration 0014.
+    const { error } = await supabase.rpc("settle_table", {
+      p_session_id: notif.table_session_id,
+      p_actor_user_id: userId,
+    });
+    if (error) throw error;
+  } else {
+    // order_placed (or any future type): single-row update.
+    const now = new Date().toISOString();
+    const { error } = await supabase
+      .from("notifications")
+      .update({
+        status: "resolved",
+        claimed_by: userId,
+        claimed_at: now,
+        resolved_by: userId,
+        resolved_at: now,
+      })
+      .eq("id", id)
+      .eq("restaurant_id", active.restaurant_id)
+      .in("status", ["pending", "claimed"]);
+    if (error) throw error;
+  }
+
   revalidatePath("/dashboard/floor");
-
   return { ok: true as const };
 }
 

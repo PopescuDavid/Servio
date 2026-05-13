@@ -21,14 +21,21 @@ import {
 import { ItemRow } from "@/components/menu/ItemRow";
 import { ItemDetail } from "@/components/menu/ItemDetail";
 import { OrderBar } from "@/components/menu/OrderBar";
+import { OrderConfirmation } from "@/components/menu/OrderConfirmation";
 import { RestaurantFooter } from "@/components/menu/RestaurantFooter";
 import { AcceptingOrdersBanner } from "@/components/menu/AcceptingOrdersBanner";
 import { MenuRealtimeRefresher } from "@/components/menu/MenuRealtimeRefresher";
 import { RequestCheckButton } from "@/components/menu/RequestCheckButton";
+import { useCart } from "@/components/menu/CartProvider";
+import { placeOrder } from "@/lib/orders/place";
+import { useRouter } from "next/navigation";
+import { useTransition } from "react";
+import type { SessionBill } from "@/lib/orders/session-bill";
 
 type Props = {
   restaurant: Restaurant;
   tableCode: string;
+  sessionBill: SessionBill | null;
 };
 
 // Build a DOM-safe section id from the category UUID. UUIDs are already
@@ -39,11 +46,15 @@ function sectionIdFor(categoryId: string): string {
   return `cat-${categoryId}`;
 }
 
-export function DinerMenu({ restaurant, tableCode }: Props) {
+export function DinerMenu({ restaurant, tableCode, sessionBill }: Props) {
   return (
     <LocaleProvider locale={restaurant.locale} currency={restaurant.currency}>
       <CartProvider restaurantId={restaurant.id} tableCode={tableCode}>
-        <Inner restaurant={restaurant} tableCode={tableCode} />
+        <Inner
+          restaurant={restaurant}
+          tableCode={tableCode}
+          sessionBill={sessionBill}
+        />
       </CartProvider>
     </LocaleProvider>
   );
@@ -54,9 +65,11 @@ export function DinerMenu({ restaurant, tableCode }: Props) {
 function Inner({
   restaurant,
   tableCode,
+  sessionBill,
 }: {
   restaurant: Restaurant;
   tableCode: string;
+  sessionBill: SessionBill | null;
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -159,6 +172,7 @@ function Inner({
             serviceChargeBps={restaurant.serviceChargeBps}
             acceptsCard={restaurant.acceptsCard}
             acceptsCash={restaurant.acceptsCash}
+            sessionBill={sessionBill}
           />
         }
       />
@@ -248,12 +262,100 @@ function Inner({
         onClose={closeConfigurator}
       />
 
-      <OrderBar
-        disabled={orderingDisabled}
+      <OrderPlacement
+        slug={restaurant.slug}
+        tableCode={tableCode}
         taxRateBps={restaurant.taxRateBps}
         minOrderBani={restaurant.minOrderBani}
         serviceChargeBps={restaurant.serviceChargeBps}
-        onEdit={openEditor}
+        orderingDisabled={orderingDisabled}
+        onEditLine={openEditor}
+      />
+    </>
+  );
+}
+
+// -----------------------------------------------------------------
+// OrderPlacement
+//
+// Lives inside <CartProvider> so it can read the cart and clear it after a
+// successful submit. Owns the placeOrder call, the OrderBar pending/error
+// state, the OrderConfirmation toast, and the cart reset.
+// -----------------------------------------------------------------
+
+function OrderPlacement({
+  slug,
+  tableCode,
+  taxRateBps,
+  minOrderBani,
+  serviceChargeBps,
+  orderingDisabled,
+  onEditLine,
+}: {
+  slug: string;
+  tableCode: string;
+  taxRateBps: number;
+  minOrderBani: number;
+  serviceChargeBps: number;
+  orderingDisabled: boolean;
+  onEditLine: (index: number, line: CartLine) => void;
+}) {
+  const { items, clear } = useCart();
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<{
+    itemCount: number;
+    totalBani: number;
+  } | null>(null);
+
+  const onPlace = () => {
+    if (pending) return;
+    setError(null);
+    const lines = items.map((line) => ({
+      itemId: line.itemId,
+      quantity: line.quantity,
+      choiceIds: line.selections.map((s) => s.choiceId),
+    }));
+    startTransition(async () => {
+      try {
+        const result = await placeOrder({ slug, tableCode, lines });
+        if (result.ok) {
+          setConfirmation({
+            itemCount: result.itemCount,
+            totalBani: result.totalBani,
+          });
+          clear();
+          // Pull a fresh session bill from the server so the header's "Cere
+          // nota" button (and any future BillBar) reflects the new totals.
+          router.refresh();
+        } else {
+          setError(result.message);
+        }
+      } catch {
+        setError("Conexiune slabă. Încearcă din nou.");
+      }
+    });
+  };
+
+  return (
+    <>
+      {confirmation ? (
+        <OrderConfirmation
+          itemCount={confirmation.itemCount}
+          totalBani={confirmation.totalBani}
+          onDismiss={() => setConfirmation(null)}
+        />
+      ) : null}
+      <OrderBar
+        disabled={orderingDisabled}
+        taxRateBps={taxRateBps}
+        minOrderBani={minOrderBani}
+        serviceChargeBps={serviceChargeBps}
+        onEdit={onEditLine}
+        onPlace={onPlace}
+        placing={pending}
+        errorMessage={error}
       />
     </>
   );

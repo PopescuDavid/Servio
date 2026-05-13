@@ -1136,3 +1136,106 @@ All in `lib/staff/actions.ts`:
 - PWA icons (192/512) so "Add to home screen" prompt shows on Chrome.
 - Bill-split UX from the diner side (cart already supports lines; this needs a per-diner sub-cart concept).
 - `kitchen` / `bar` notification channels distinct from floor.
+
+---
+
+## Current task: Custom SMTP + transactional email infrastructure
+
+### Why this is happening now
+`lib/dashboard/team-actions.ts` invites staff via `auth.admin.inviteUserByEmail()`, which routes through **Supabase's default SMTP — capped at 2 emails per hour on the free tier and explicitly marked "for testing only" by Supabase**. The owner of Maison just hit this wall trying to invite the rest of the team. Plus every future feature that sends a transactional email (order receipt, daily owner summary, "table ready" alerts) needs an email path that is not auth-flow-bound. We solve both in one pass.
+
+### Goal
+1. **Move all Supabase Auth emails** (invite, signup confirm, password reset, magic links) onto a custom SMTP provider so the 2/hr cap goes away. No code change — Supabase dashboard config.
+2. **Add `lib/email/send.ts`** — a tiny server-only helper for non-auth transactional emails (uses the same provider's HTTP API). Costs ~50 lines and unblocks every future "we need to email someone" feature.
+
+### Provider — Resend (recommended), with single-sender fallback documented
+
+**Default: Resend.**
+- Free 3,000 emails/month, 100/day.
+- Best DX on the market (clean Node SDK, instant API key, useful logs).
+- Supports SMTP (Supabase Auth plugs in) AND HTTP API (our lib uses it).
+- DKIM/SPF/DMARC are two DNS records away once the domain is verified.
+
+**Caveat:** Resend free tier requires a verified domain to send to anyone besides the account owner. Until a domain is set up, Resend can only email `cristipope23@gmail.com`. Two ways through this:
+- **(a) Verify a domain (recommended).** Buy a cheap domain (e.g. `smartmenu.ro`, ~€10/yr). Add the DKIM + SPF records Resend gives you. Done in 5–15 min. The product needs a real domain eventually anyway.
+- **(b) Use Brevo with single-sender verification (no-domain fallback).** Brevo (formerly Sendinblue) free tier gives 300/day and lets you verify a single sender email without owning a domain. Lower polish (mail comes from your gmail address) but unblocks invites immediately.
+
+Code uses Resend by default. If you pick Brevo, `lib/email/send.ts` switches to nodemailer + SMTP — 3-line change I will handle.
+
+### User role(s) affected
+None. Pure infrastructure. Existing flows behave the same; they just stop hitting the rate limit.
+
+### Pages / routes
+None changed.
+
+### Data model / API / Supabase / RLS / Stripe impact
+**None.** Pure environment + dashboard config + small lib addition.
+
+### Code changes
+| file | change |
+|---|---|
+| `package.json` | Add `resend` SDK as a dependency. |
+| `lib/email/send.ts` | **NEW.** Server-only helper. `sendEmail({ to, subject, html, replyTo? })` — wraps Resend SDK. Reads `RESEND_API_KEY`, `EMAIL_FROM` from env. Throws a typed error on failure. Starts with `import 'server-only'`. |
+| `lib/email/templates.ts` | **NEW (small).** A `wrap(content)` function that wraps any HTML body in a minimal brand layout (parchment background, brand mark, footer). Used by future templates; not consumed yet. |
+| `.env.local.example` | Add `RESEND_API_KEY` and `EMAIL_FROM`. |
+| `README.md` | Add a "Custom SMTP" setup section documenting the dashboard config steps + Resend signup steps. |
+
+### Supabase Auth dashboard config (you do this, no code)
+1. Supabase Dashboard → **Authentication → SMTP Settings → Enable Custom SMTP**.
+2. Fill in:
+   - Sender email: e.g. `hello@maison.ro` (or whichever verified address)
+   - Sender name: `Maison`
+   - Host: `smtp.resend.com`
+   - Port: `465`
+   - Username: `resend` (literal string)
+   - Password: your Resend API key
+3. Save. Click "Send test email" — should arrive within 30 s.
+4. Authentication → **Rate Limits** — bump "Emails per hour" up (default 4 with custom SMTP; safe to push to 30 for a single-restaurant test).
+
+### Security
+- Resend API key is server-only. Stored in `.env.local`, never `NEXT_PUBLIC_*`.
+- `lib/email/send.ts` starts with `import 'server-only'` so an accidental client import becomes a build error (same pattern as `lib/supabase/admin.ts`).
+- Supabase Auth SMTP credentials live in the Supabase dashboard only, not in our repo.
+- We do not log email bodies — only `to`, subject, and Resend response id. Avoids leaking magic links into Vercel logs.
+
+### Edge cases
+- No `RESEND_API_KEY` set → `sendEmail()` throws a clear error. Auth-flow emails still work (Supabase has its own SMTP credentials in its dashboard).
+- Resend domain not yet verified, trying to send to non-owner email → Resend returns 403; we surface "Email infrastructure not yet configured for this recipient" to the inviter.
+- Resend daily cap hit → 429; we surface "Daily email limit reached".
+- Supabase rate-limited still (configured but provider daily cap hit) → Supabase returns its own error; team-actions surfaces it.
+
+### Done criteria
+- Resend account created.
+- Sending domain verified (or Brevo configured as fallback).
+- SMTP credentials pasted into Supabase Auth dashboard.
+- `RESEND_API_KEY` and `EMAIL_FROM` in `.env.local`.
+- From `/dashboard/team`, you invite a fresh email; it lands in <30 s.
+- You can send a 2nd, 3rd, 4th invite within the same hour without hitting the 2/hr wall.
+- `npm run build` is green.
+
+### Step-by-step runbook
+| # | Who | Step |
+|---|---|---|
+| 1 | **You** | Approve, or say "use Brevo instead". |
+| 2 | **You** | Sign up at <https://resend.com>. |
+| 3 | **You** | (Domain path) Add and verify your sending domain — Resend gives you 2 DNS records. (No-domain path) Stop here; tell me to switch to Brevo. |
+| 4 | **You** | Resend dashboard → API Keys → create one named `smart-restaurant-menu`. Copy it. |
+| 5 | **You** | Supabase dashboard → Auth → SMTP Settings → enable custom SMTP. Paste values from the spec. Send a test email to yourself. |
+| 6 | **You** | Bump Supabase Auth → Rate Limits → "Emails per hour" to 30. |
+| 7 | Me | Add `resend` to package.json, write `lib/email/send.ts` + `lib/email/templates.ts`, update `.env.local.example` and README. Verify `npm run build`. |
+| 8 | **You** | Add `RESEND_API_KEY=...` and `EMAIL_FROM="Maison <hello@yourdomain.tld>"` to `.env.local`. Restart dev. |
+| 9 | **You** | Test: invite a new email from `/dashboard/team`. Confirm arrival. Invite a second one immediately to confirm the rate limit is gone. |
+| 10 | Me | If anything breaks, fix it and draft the next spec (table sessions → order placement). |
+
+### Out of scope (becomes possible AFTER this lands)
+- Order receipt email to the diner.
+- Daily owner summary email.
+- Customer marketing emails (opt-in only, future).
+- Per-restaurant branded email templates pulling `name` / `address` from the restaurants row.
+- Stripe webhook → email confirmation to diner.
+
+### Awaiting approval
+Reply **"approved"** (optionally with "use Brevo instead") and I will execute. Things you might want to flip:
+- **Provider**: Resend (default) vs Brevo (no-domain fallback).
+- **`EMAIL_FROM` display**: `Maison <hello@maison.ro>` vs your real domain (you can replace later).
+- **`lib/email/send.ts` scope**: tiny wrapper only (default) vs also include a typed registry of templates (`sendOrderReceipt`, `sendOwnerSummary`) — those naturally land with their owning specs; no need to pre-build.

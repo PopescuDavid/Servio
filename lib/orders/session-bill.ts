@@ -1,0 +1,165 @@
+// Server-only fetcher: the authoritative session bill for a given table.
+// Reads ORDERS (not the client cart). VAT is extracted from each order's
+// gross totals (matches placeOrder's totals model). Used by the diner page
+// for the bill view + by the requestCheck server action for the
+// authoritative total it pushes to the waiter notification.
+
+import "server-only";
+
+import { createAdminClient } from "@/lib/supabase/admin";
+
+export type SessionBillLine = {
+  id: string;
+  name: string;
+  quantity: number;
+  unitPriceBani: number;
+  lineTotalBani: number;
+  selections: Array<{ label: string; priceDeltaBani: number }>;
+};
+
+export type SessionBillOrder = {
+  id: string;
+  createdAt: string;
+  status: string;
+  totalBani: number;
+  lines: SessionBillLine[];
+};
+
+export type SessionBill = {
+  sessionId: string;
+  expiresAt: string;
+  orders: SessionBillOrder[];
+  subtotalBani: number;
+  taxBani: number;
+  serviceChargeBani: number;
+  totalBani: number;
+  itemCount: number;
+  orderCount: number;
+};
+
+const COUNTED_STATUSES = [
+  "pending_payment",
+  "paid",
+  "preparing",
+  "ready",
+  "served",
+] as const;
+
+export async function loadSessionBill(
+  restaurantId: string,
+  tableId: string
+): Promise<SessionBill | null> {
+  const admin = createAdminClient();
+
+  const { data: session } = await admin
+    .from("table_sessions")
+    .select("id, expires_at")
+    .eq("table_id", tableId)
+    .eq("status", "active")
+    .gt("expires_at", new Date().toISOString())
+    .maybeSingle();
+  if (!session?.id) return null;
+
+  const { data: orders } = await admin
+    .from("orders")
+    .select("id, status, subtotal_bani, tax_bani, service_charge_bani, total_bani, created_at")
+    .eq("table_session_id", session.id)
+    .in("status", COUNTED_STATUSES)
+    .order("created_at", { ascending: true });
+
+  if (!orders || orders.length === 0) {
+    return {
+      sessionId: session.id,
+      expiresAt: session.expires_at,
+      orders: [],
+      subtotalBani: 0,
+      taxBani: 0,
+      serviceChargeBani: 0,
+      totalBani: 0,
+      itemCount: 0,
+      orderCount: 0,
+    };
+  }
+
+  const orderIds = orders.map((o) => o.id);
+  const { data: items } = await admin
+    .from("order_items")
+    .select("id, order_id, name_snapshot, unit_price_bani_snapshot, quantity, line_total_bani, options_snapshot")
+    .in("order_id", orderIds)
+    .order("created_at", { ascending: true });
+
+  const itemsByOrder = new Map<string, SessionBillLine[]>();
+  let itemCount = 0;
+  for (const it of items ?? []) {
+    itemCount += it.quantity;
+    const sel = Array.isArray(it.options_snapshot)
+      ? (it.options_snapshot as Array<{ choice_label?: string; price_delta_bani?: number }>).map((s) => ({
+          label: s.choice_label ?? "",
+          priceDeltaBani: s.price_delta_bani ?? 0,
+        }))
+      : [];
+    const list = itemsByOrder.get(it.order_id) ?? [];
+    list.push({
+      id: it.id,
+      name: it.name_snapshot,
+      quantity: it.quantity,
+      unitPriceBani: it.unit_price_bani_snapshot,
+      lineTotalBani: it.line_total_bani,
+      selections: sel,
+    });
+    itemsByOrder.set(it.order_id, list);
+  }
+
+  let subtotalBani = 0;
+  let taxBani = 0;
+  let serviceChargeBani = 0;
+  let totalBani = 0;
+  const shaped: SessionBillOrder[] = orders.map((o) => {
+    subtotalBani += o.subtotal_bani;
+    taxBani += o.tax_bani;
+    serviceChargeBani += o.service_charge_bani;
+    totalBani += o.total_bani;
+    return {
+      id: o.id,
+      createdAt: o.created_at,
+      status: o.status,
+      totalBani: o.total_bani,
+      lines: itemsByOrder.get(o.id) ?? [],
+    };
+  });
+
+  return {
+    sessionId: session.id,
+    expiresAt: session.expires_at,
+    orders: shaped,
+    subtotalBani,
+    taxBani,
+    serviceChargeBani,
+    totalBani,
+    itemCount,
+    orderCount: orders.length,
+  };
+}
+
+// Thin lookup-only helper used by the public requestCheck action — same
+// auth model (anon-callable via admin client) and a single argument shape.
+export async function loadSessionBillBySlug(
+  slug: string,
+  tableCode: string
+): Promise<SessionBill | null> {
+  const admin = createAdminClient();
+  const { data: rest } = await admin
+    .from("public_restaurants")
+    .select("id")
+    .eq("slug", slug)
+    .maybeSingle();
+  if (!rest?.id) return null;
+  const { data: tbl } = await admin
+    .from("tables")
+    .select("id")
+    .eq("restaurant_id", rest.id)
+    .eq("code", tableCode)
+    .maybeSingle();
+  if (!tbl?.id) return null;
+  return loadSessionBill(rest.id, tbl.id);
+}

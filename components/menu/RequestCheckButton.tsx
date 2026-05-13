@@ -13,7 +13,7 @@ import { useState, useTransition } from "react";
 import { Receipt, X } from "lucide-react";
 
 import { requestCheck } from "@/lib/staff/actions";
-import { useCart, lineTotalBani } from "./CartProvider";
+import type { SessionBill } from "@/lib/orders/session-bill";
 import { useLocale } from "./LocaleProvider";
 
 type Props = {
@@ -23,6 +23,7 @@ type Props = {
   serviceChargeBps: number;
   acceptsCard: boolean;
   acceptsCash: boolean;
+  sessionBill: SessionBill | null;
 };
 
 type Status =
@@ -34,12 +35,10 @@ type Status =
 export function RequestCheckButton({
   slug,
   tableCode,
-  taxRateBps,
-  serviceChargeBps,
   acceptsCard,
   acceptsCash,
+  sessionBill,
 }: Props) {
-  const { items } = useCart();
   const { formatPrice } = useLocale();
   const [open, setOpen] = useState(false);
   const [method, setMethod] = useState<"card" | "cash" | "">(
@@ -49,21 +48,20 @@ export function RequestCheckButton({
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [, startTransition] = useTransition();
 
-  const cartSubtotal = items.reduce((s, l) => s + lineTotalBani(l), 0);
-  const service =
-    serviceChargeBps > 0
-      ? Math.round((cartSubtotal * serviceChargeBps) / 10000)
-      : 0;
-  const grandTotal = cartSubtotal + service;
-  void taxRateBps; // VAT is already inclusive in cart prices
+  // Bill is now AUTHORITATIVE from the server. After placeOrder the page
+  // calls router.refresh() and a fresh sessionBill arrives as a prop.
+  const grandTotal = sessionBill?.totalBani ?? 0;
+  const itemCount = sessionBill?.itemCount ?? 0;
+  const orderCount = sessionBill?.orderCount ?? 0;
+  const hasOrders = orderCount > 0;
 
   const submit = () => {
     if (status.kind === "sending") return;
+    if (!hasOrders) return;
     setStatus({ kind: "sending" });
     const fd = new FormData();
     fd.append("slug", slug);
     fd.append("tableCode", tableCode);
-    if (grandTotal > 0) fd.append("total_bani", String(grandTotal));
     if (method) fd.append("payment_method", method);
     if (note.trim()) fd.append("note", note.trim());
 
@@ -120,11 +118,13 @@ export function RequestCheckButton({
           <header className="flex items-center justify-between">
             <div>
               <h3 className="text-tagline font-display font-semibold">
-                Cere nota
+                Nota mea
               </h3>
               <p className="text-fine text-ink-muted mt-0.5">
                 Masa {tableCode}
-                {grandTotal > 0 ? ` · ${formatPrice(grandTotal)}` : ""}
+                {hasOrders
+                  ? ` · ${orderCount} ${orderCount === 1 ? "comandă" : "comenzi"} · ${itemCount} ${itemCount === 1 ? "articol" : "articole"}`
+                  : ""}
               </p>
             </div>
             <button
@@ -139,53 +139,121 @@ export function RequestCheckButton({
             </button>
           </header>
 
-          {acceptsCard || acceptsCash ? (
-            <div className="mt-5">
-              <p className="text-caption text-ink-80 mb-2">
-                Plătești cu
-              </p>
-              <div className="grid grid-cols-2 gap-2">
-                {acceptsCard ? (
-                  <Chip
-                    active={method === "card"}
-                    onClick={() => setMethod("card")}
-                    label="Card"
-                  />
-                ) : null}
-                {acceptsCash ? (
-                  <Chip
-                    active={method === "cash"}
-                    onClick={() => setMethod("cash")}
-                    label="Cash"
-                  />
-                ) : null}
+          {!hasOrders ? (
+            <div className="mt-6 text-center text-ink-muted text-body">
+              Nu ai plasat nicio comandă încă.
+              <div className="text-caption mt-1">
+                Adaugă produse în coș și apasă „Plasează comanda".
               </div>
             </div>
-          ) : null}
+          ) : (
+            <>
+              <div className="mt-4 max-h-[40vh] overflow-y-auto pr-1">
+                {sessionBill?.orders.map((order, idx) => (
+                  <div key={order.id} className="mb-3 last:mb-0">
+                    <div className="text-caption font-semibold text-ink-80 mb-1">
+                      Comanda {idx + 1}
+                    </div>
+                    <ul className="space-y-1">
+                      {order.lines.map((line) => (
+                        <li
+                          key={line.id}
+                          className="flex justify-between gap-3 text-caption"
+                        >
+                          <span className="flex-1 min-w-0">
+                            <span className="text-ink">
+                              {line.quantity > 1 ? `${line.quantity}× ` : ""}
+                              {line.name}
+                            </span>
+                            {line.selections.length > 0 ? (
+                              <span className="text-ink-muted">
+                                {" · "}
+                                {line.selections
+                                  .map((s) => s.label)
+                                  .join(" · ")}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="text-ink whitespace-nowrap">
+                            {formatPrice(line.lineTotalBani)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
 
-          <div className="mt-4">
-            <label className="text-caption text-ink-80">
-              Mențiune (opțional)
-              <input
-                value={note}
-                onChange={(e) => setNote(e.target.value.slice(0, 200))}
-                placeholder="ex. „Două facturi separate"
-                className="w-full mt-1.5 h-11 px-3 bg-canvas border border-hairline rounded-sm text-body placeholder:text-ink-muted focus:outline-none focus:border-action"
-              />
-            </label>
-          </div>
+              <div className="mt-4 pt-3 border-t border-hairline space-y-1 text-caption">
+                <div className="flex justify-between text-ink-muted">
+                  <span>Subtotal (fără TVA)</span>
+                  <span>{formatPrice(sessionBill?.subtotalBani ?? 0)}</span>
+                </div>
+                <div className="flex justify-between text-ink-muted">
+                  <span>TVA</span>
+                  <span>{formatPrice(sessionBill?.taxBani ?? 0)}</span>
+                </div>
+                {(sessionBill?.serviceChargeBani ?? 0) > 0 ? (
+                  <div className="flex justify-between text-ink-muted">
+                    <span>Service</span>
+                    <span>{formatPrice(sessionBill?.serviceChargeBani ?? 0)}</span>
+                  </div>
+                ) : null}
+                <div className="flex justify-between text-body text-ink font-semibold pt-1">
+                  <span>Total</span>
+                  <span>{formatPrice(grandTotal)}</span>
+                </div>
+              </div>
+
+              {acceptsCard || acceptsCash ? (
+                <div className="mt-4">
+                  <p className="text-caption text-ink-80 mb-2">Plătești cu</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {acceptsCard ? (
+                      <Chip
+                        active={method === "card"}
+                        onClick={() => setMethod("card")}
+                        label="Card"
+                      />
+                    ) : null}
+                    {acceptsCash ? (
+                      <Chip
+                        active={method === "cash"}
+                        onClick={() => setMethod("cash")}
+                        label="Cash"
+                      />
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="mt-4">
+                <label className="text-caption text-ink-80">
+                  Mențiune (opțional)
+                  <input
+                    value={note}
+                    onChange={(e) => setNote(e.target.value.slice(0, 200))}
+                    placeholder="ex. „Două facturi separate"
+                    className="w-full mt-1.5 h-11 px-3 bg-canvas border border-hairline rounded-sm text-body placeholder:text-ink-muted focus:outline-none focus:border-action"
+                  />
+                </label>
+              </div>
+            </>
+          )}
 
           <button
             type="button"
-            disabled={status.kind === "sending"}
+            disabled={status.kind === "sending" || !hasOrders}
             onClick={submit}
-            className="mt-5 w-full h-12 rounded-pill bg-action text-white text-body font-medium disabled:opacity-60"
+            className="mt-5 w-full h-12 rounded-pill bg-action text-white text-body font-medium disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {status.kind === "sending"
               ? "Se trimite…"
               : status.kind === "success"
                 ? "Trimis ✓"
-                : "Trimite chelnerului"}
+                : hasOrders
+                  ? `Cere nota · ${formatPrice(grandTotal)}`
+                  : "Plasează o comandă mai întâi"}
           </button>
 
           {status.kind === "success" ? (

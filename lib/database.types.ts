@@ -418,43 +418,36 @@ export type Database = {
           type?: Database["public"]["Enums"]["notification_type"]
           updated_at?: string
         }
-        Relationships: []
-      }
-      push_subscriptions: {
-        Row: {
-          auth: string
-          created_at: string
-          endpoint: string
-          id: string
-          last_used_at: string
-          p256dh: string
-          restaurant_id: string
-          user_agent: string | null
-          user_id: string
-        }
-        Insert: {
-          auth: string
-          created_at?: string
-          endpoint: string
-          id?: string
-          last_used_at?: string
-          p256dh: string
-          restaurant_id: string
-          user_agent?: string | null
-          user_id: string
-        }
-        Update: {
-          auth?: string
-          created_at?: string
-          endpoint?: string
-          id?: string
-          last_used_at?: string
-          p256dh?: string
-          restaurant_id?: string
-          user_agent?: string | null
-          user_id?: string
-        }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "notifications_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "public_restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notifications_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notifications_table_id_fkey"
+            columns: ["table_id"]
+            isOneToOne: false
+            referencedRelation: "tables"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notifications_table_session_id_fkey"
+            columns: ["table_session_id"]
+            isOneToOne: false
+            referencedRelation: "table_sessions"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       order_items: {
         Row: {
@@ -630,6 +623,57 @@ export type Database = {
             columns: ["table_session_id"]
             isOneToOne: false
             referencedRelation: "table_sessions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      push_subscriptions: {
+        Row: {
+          auth: string
+          created_at: string
+          endpoint: string
+          id: string
+          last_used_at: string
+          p256dh: string
+          restaurant_id: string
+          user_agent: string | null
+          user_id: string
+        }
+        Insert: {
+          auth: string
+          created_at?: string
+          endpoint: string
+          id?: string
+          last_used_at?: string
+          p256dh: string
+          restaurant_id: string
+          user_agent?: string | null
+          user_id: string
+        }
+        Update: {
+          auth?: string
+          created_at?: string
+          endpoint?: string
+          id?: string
+          last_used_at?: string
+          p256dh?: string
+          restaurant_id?: string
+          user_agent?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "push_subscriptions_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "public_restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "push_subscriptions_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
         ]
@@ -1063,6 +1107,7 @@ export type Database = {
           id?: string | null
           is_accepting_orders?: boolean | null
           locale?: string | null
+          menu_version?: number | null
           min_order_bani?: number | null
           name?: string | null
           service_charge_bps?: number | null
@@ -1085,6 +1130,7 @@ export type Database = {
           id?: string | null
           is_accepting_orders?: boolean | null
           locale?: string | null
+          menu_version?: number | null
           min_order_bani?: number | null
           name?: string | null
           service_charge_bps?: number | null
@@ -1100,10 +1146,24 @@ export type Database = {
       }
     }
     Functions: {
-      [_ in never]: never
+      find_or_create_table_session: {
+        Args: {
+          p_minutes: number
+          p_mode: Database["public"]["Enums"]["session_mode"]
+          p_restaurant_id: string
+          p_table_id: string
+        }
+        Returns: string
+      }
+      settle_table: {
+        Args: { p_actor_user_id: string; p_session_id: string }
+        Returns: undefined
+      }
     }
     Enums: {
       member_role: "owner" | "manager" | "waiter" | "kitchen" | "bar"
+      notification_status: "pending" | "claimed" | "resolved"
+      notification_type: "check_requested" | "help_requested" | "order_placed"
       option_kind: "single" | "multi"
       order_item_status:
         | "pending"
@@ -1111,11 +1171,6 @@ export type Database = {
         | "ready"
         | "served"
         | "cancelled"
-      notification_status: "pending" | "claimed" | "resolved"
-      notification_type:
-        | "check_requested"
-        | "help_requested"
-        | "order_placed"
       order_status:
         | "pending_payment"
         | "paid"
@@ -1260,11 +1315,7 @@ export const Constants = {
     Enums: {
       member_role: ["owner", "manager", "waiter", "kitchen", "bar"],
       notification_status: ["pending", "claimed", "resolved"],
-      notification_type: [
-        "check_requested",
-        "help_requested",
-        "order_placed",
-      ],
+      notification_type: ["check_requested", "help_requested", "order_placed"],
       option_kind: ["single", "multi"],
       order_item_status: [
         "pending",

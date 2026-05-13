@@ -86,7 +86,15 @@ export async function inviteMember(
   // 1) Try to find an existing user with this email so we don't double-create.
   //    The admin API doesn't expose a direct getUserByEmail, so we list and
   //    filter. Cheap enough at v1 scale.
+  //
+  //    We track `existingConfirmed` separately: a user row that exists but
+  //    has never confirmed their email is essentially a leftover from a
+  //    canceled / unaccepted earlier invite. Those users have NO PASSWORD
+  //    and CANNOT sign in. We must route them through the invite flow again
+  //    (which re-sends the email + lets them set a password) — NOT through
+  //    the silent "linked" path.
   let existingUserId: string | null = null;
+  let existingConfirmed = false;
   {
     let page = 1;
     for (let i = 0; i < 10; i++) {
@@ -98,6 +106,7 @@ export async function inviteMember(
       const hit = data?.users?.find((u) => u.email?.toLowerCase() === email);
       if (hit) {
         existingUserId = hit.id;
+        existingConfirmed = !!hit.email_confirmed_at;
         break;
       }
       if (!data || data.users.length < 1000) break;
@@ -108,12 +117,20 @@ export async function inviteMember(
   let userId: string;
   let status: "invited" | "linked";
 
-  if (existingUserId) {
+  if (existingUserId && existingConfirmed) {
+    // Existing user with a real account — they already have a password and
+    // can sign in. Link silently; no email needed.
     userId = existingUserId;
     status = "linked";
   } else {
-    // 2) New user — send invite. Supabase emails them a magic link.
-    const redirectTo = `${originForRedirect()}/auth/callback?next=/dashboard/floor`;
+    // New user OR existing-but-unconfirmed. `inviteUserByEmail` on an
+    // unconfirmed user re-sends the email; on a brand-new email it both
+    // creates the user and emails a magic link.
+    //
+    // `redirectTo` lands on the in-app welcome page where they set their
+    // password. WITHOUT this step the user has a session but no password,
+    // and gets locked out the moment the cookie expires.
+    const redirectTo = `${originForRedirect()}/auth/callback?next=/auth/welcome`;
     const { data, error } = await admin.auth.admin.inviteUserByEmail(email, {
       redirectTo,
       data: { invited_by_restaurant: active.restaurant_id, role },
@@ -223,10 +240,11 @@ export async function resendInvite(formData: FormData) {
     .toLowerCase();
   if (!email) throw new Error("Email lipsă");
 
-  const redirectTo = `${originForRedirect()}/auth/callback?next=/dashboard/floor`;
+  const redirectTo = `${originForRedirect()}/auth/callback?next=/auth/welcome`;
 
   // `inviteUserByEmail` on an existing-unconfirmed user re-sends the email
-  // without creating a duplicate row.
+  // without creating a duplicate row. Lands on /auth/welcome so they set
+  // a password on first arrival.
   const { error } = await admin.auth.admin.inviteUserByEmail(email, {
     redirectTo,
     data: { invited_by_restaurant: active.restaurant_id },

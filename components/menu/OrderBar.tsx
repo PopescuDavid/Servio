@@ -4,6 +4,10 @@
 // Tapping the summary expands a tray with each line (stepper + remove +
 // edit) and a Subtotal · TVA · Total breakdown. The tray respects the
 // restaurant's tax_rate_bps and min_order_bani.
+//
+// Placement itself happens in the parent (DinerMenu) so it owns the success
+// banner + cart reset. We expose `onPlace` + `placing` props so the bar
+// shows a pending state and inline error without owning the action.
 
 import { useState } from "react";
 import { ChevronUp, ChevronDown, Plus, Minus, X, Pencil } from "lucide-react";
@@ -16,6 +20,9 @@ type Props = {
   minOrderBani: number;
   serviceChargeBps: number;
   onEdit: (index: number, line: CartLine) => void;
+  onPlace: () => void;
+  placing: boolean;
+  errorMessage: string | null;
 };
 
 export function OrderBar({
@@ -24,6 +31,9 @@ export function OrderBar({
   minOrderBani,
   serviceChargeBps,
   onEdit,
+  onPlace,
+  placing,
+  errorMessage,
 }: Props) {
   const { items, setQuantity, removeAt } = useCart();
   const { t, formatPrice } = useLocale();
@@ -154,6 +164,11 @@ export function OrderBar({
             })}
           </div>
         ) : null}
+        {errorMessage ? (
+          <div className="bg-[#fef0ee] text-[#b3261e] text-caption px-4 sm:px-6 py-1.5 text-center border-b border-[#f5c4bf]">
+            {errorMessage}
+          </div>
+        ) : null}
         <div className="h-bar max-w-grid mx-auto flex items-center justify-between px-4 sm:px-6 gap-4">
           <button
             onClick={() => setExpanded((x) => !x)}
@@ -171,10 +186,12 @@ export function OrderBar({
             )}
           </button>
           <button
-            disabled={placeDisabled}
+            disabled={placeDisabled || placing}
+            onClick={onPlace}
+            aria-busy={placing}
             className="bg-action text-white rounded-pill px-[22px] py-[11px] text-body disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {t("place_order")}
+            {placing ? "Se trimite…" : t("place_order")}
           </button>
         </div>
       </div>

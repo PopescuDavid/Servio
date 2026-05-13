@@ -17,6 +17,7 @@ import {
   CircleCheck,
   Hand,
   Receipt,
+  UtensilsCrossed,
   Users,
 } from "lucide-react";
 
@@ -101,35 +102,67 @@ export function FloorLive({
   }, []);
 
   // Realtime subscription.
+  //
+  // Important: with @supabase/ssr the session lives in cookies, NOT in the
+  // browser supabase-js auth client's in-memory storage. If we subscribe
+  // before loading the session, the realtime WebSocket attaches as anon →
+  // RLS on `notifications` denies SELECT for anon → zero events arrive,
+  // and the floor view appears frozen until a manual refresh. We fetch the
+  // session first, push the JWT into the realtime transport, then subscribe.
   useEffect(() => {
     const supabase = createClient();
-    const channel = supabase
-      .channel(`floor:${restaurantId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "notifications",
-          filter: `restaurant_id=eq.${restaurantId}`,
-        },
-        (payload) => {
-          if (payload.eventType === "INSERT") {
-            const row = payload.new as { id?: string };
-            if (!row.id) return;
-            if (!knownIds.current.has(row.id)) {
-              knownIds.current.add(row.id);
-              playChime();
-              vibrate();
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    let cancelled = false;
+
+    (async () => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (cancelled) return;
+      if (session?.access_token) {
+        // setAuth attaches the JWT to all subsequent realtime channels for
+        // this client, so RLS-respecting subscriptions see the user.
+        supabase.realtime.setAuth(session.access_token);
+      }
+
+      channel = supabase
+        .channel(`floor:${restaurantId}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "notifications",
+            filter: `restaurant_id=eq.${restaurantId}`,
+          },
+          (payload) => {
+            if (payload.eventType === "INSERT") {
+              const row = payload.new as { id?: string };
+              if (!row.id) return;
+              if (!knownIds.current.has(row.id)) {
+                knownIds.current.add(row.id);
+                playChime();
+                vibrate();
+              }
             }
+            // For all event types, let the server re-fetch authoritative state.
+            router.refresh();
           }
-          // For all event types, let the server re-fetch authoritative state.
-          router.refresh();
-        }
-      )
-      .subscribe();
+        )
+        .subscribe((status) => {
+          if (status !== "SUBSCRIBED" && process.env.NODE_ENV !== "production") {
+            // eslint-disable-next-line no-console
+            console.warn("[floor realtime] channel status:", status);
+          }
+        });
+    })();
+
     return () => {
-      supabase.removeChannel(channel);
+      cancelled = true;
+      if (channel) {
+        const supabase = createClient();
+        supabase.removeChannel(channel);
+      }
     };
   }, [restaurantId, router]);
 
@@ -250,10 +283,14 @@ function NotificationCard({
 
   const isPending = n.status === "pending";
   const isUrgent = isPending && elapsed > 120;
+  const isOrder = n.type === "order_placed";
 
   const total = (n.payload.total_bani as number | undefined) ?? null;
   const paymentMethod = n.payload.payment_method as string | undefined;
   const note = n.payload.note as string | undefined;
+  const itemCount = (n.payload.item_count as number | undefined) ?? null;
+  const kitchenCount = (n.payload.kitchen_count as number | undefined) ?? null;
+  const barCount = (n.payload.bar_count as number | undefined) ?? null;
 
   const claim = () => {
     setErrorMsg(null);
@@ -297,10 +334,18 @@ function NotificationCard({
       <div className="flex items-start gap-3">
         <div
           className={`shrink-0 size-11 rounded-md flex items-center justify-center ${
-            isPending ? "bg-action/20 text-action-on-dark" : "bg-white/10 text-white/60"
+            isPending
+              ? isOrder
+                ? "bg-[#f6c453]/25 text-[#f6c453]"
+                : "bg-action/20 text-action-on-dark"
+              : "bg-white/10 text-white/60"
           }`}
         >
-          <Receipt size={20} strokeWidth={1.75} />
+          {isOrder ? (
+            <UtensilsCrossed size={20} strokeWidth={1.75} />
+          ) : (
+            <Receipt size={20} strokeWidth={1.75} />
+          )}
         </div>
 
         <div className="flex-1 min-w-0">
@@ -323,7 +368,35 @@ function NotificationCard({
           </div>
 
           <p className="text-caption text-white/70 mt-0.5">
-            {total != null ? (
+            {isOrder ? (
+              <>
+                <span className="font-medium text-white">Comandă nouă</span>
+                {total != null ? (
+                  <>
+                    {" · "}
+                    {(total / 100).toLocaleString("ro-RO", {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{" "}
+                    lei
+                  </>
+                ) : null}
+                {itemCount != null ? (
+                  <>
+                    {" · "}
+                    {itemCount} {itemCount === 1 ? "articol" : "articole"}
+                  </>
+                ) : null}
+                {kitchenCount != null && barCount != null && (kitchenCount > 0 || barCount > 0) ? (
+                  <span className="text-white/50">
+                    {" "}
+                    ({kitchenCount > 0 ? `${kitchenCount} bucătărie` : ""}
+                    {kitchenCount > 0 && barCount > 0 ? " · " : ""}
+                    {barCount > 0 ? `${barCount} bar` : ""})
+                  </span>
+                ) : null}
+              </>
+            ) : total != null ? (
               <>
                 {(total / 100).toLocaleString("ro-RO", {
                   minimumFractionDigits: 2,
@@ -369,7 +442,7 @@ function NotificationCard({
           className="inline-flex items-center gap-1.5 h-10 px-4 rounded-pill bg-white/10 text-white text-caption font-medium hover:bg-white/15 disabled:opacity-60"
         >
           <CircleCheck size={15} strokeWidth={1.75} />
-          Plată finalizată
+          {isOrder ? "Servit" : "Plată finalizată"}
         </button>
       </div>
     </article>
