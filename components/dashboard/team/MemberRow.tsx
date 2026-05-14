@@ -51,6 +51,11 @@ export function MemberRow({
             day: "numeric",
             month: "short",
             year: "numeric",
+            // Force timezone so SSR (UTC) and client (Europe/Bucharest)
+            // format the same day; without this, a timestamp near midnight
+            // UTC could fall on different days server vs client → hydration
+            // mismatch like `12 mai 2026` vs `13 mai 2026`.
+            timeZone: "Europe/Bucharest",
           })}
         </p>
       </div>

@@ -39,7 +39,13 @@ export function RestaurantFooter({
           ) : null}
         </div>
         <div className="text-fine text-ink-muted/70 mt-2">
-          © {new Date().getFullYear()} {restaurantName}
+          {/* suppressHydrationWarning: `new Date().getFullYear()` runs on
+              both SSR and client; if the request straddles Dec 31 → Jan 1
+              the years differ and React would error. The label is purely
+              cosmetic so we accept the rare divergence. */}
+          <span suppressHydrationWarning>
+            © {new Date().getFullYear()} {restaurantName}
+          </span>
         </div>
       </div>
     </footer>

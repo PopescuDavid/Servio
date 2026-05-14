@@ -81,7 +81,11 @@ export function KitchenLive({
 }: Props) {
   const router = useRouter();
   const [tickets, setTickets] = useState(initialTickets);
-  const [now, setNow] = useState(() => Date.now());
+  // `null` during SSR + initial hydration so the elapsed-time label doesn't
+  // produce different text on server vs client (server renders `0:31`,
+  // client hydrates one second later with `0:32` → React hydration error).
+  // The useEffect below sets it on mount and ticks every second.
+  const [now, setNow] = useState<number | null>(null);
 
   // Track order IDs we've already chimed on so realtime echoes don't
   // re-ping the prep station on every status update.
@@ -103,6 +107,7 @@ export function KitchenLive({
   }, [initialTickets]);
 
   useEffect(() => {
+    setNow(Date.now()); // first paint on client only
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
@@ -111,6 +116,18 @@ export function KitchenLive({
     const supabase = createClient();
     let channel: ReturnType<typeof supabase.channel> | null = null;
     let cancelled = false;
+    // Realtime sometimes silently stops delivering events in dev (Fast Refresh
+    // leaves orphaned websockets) or in prod (transient network blips). A
+    // visibility-aware poll guarantees the kitchen board never appears frozen
+    // for more than ~10s even when the websocket is dead. When realtime
+    // works, the poll is a no-op refresh of already-fresh data.
+    let realtimeOk = false;
+    const pollId = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      // Only poll when we don't trust realtime — if SUBSCRIBED we don't
+      // hammer the server for nothing.
+      if (!realtimeOk) router.refresh();
+    }, 10000);
 
     (async () => {
       const {
@@ -134,19 +151,18 @@ export function KitchenLive({
           () => router.refresh()
         )
         .subscribe((status) => {
-          if (status !== "SUBSCRIBED" && process.env.NODE_ENV !== "production") {
+          realtimeOk = status === "SUBSCRIBED";
+          if (process.env.NODE_ENV !== "production") {
             // eslint-disable-next-line no-console
-            console.warn("[kds realtime] channel status:", status);
+            console.log("[kds realtime]", station, status);
           }
         });
     })();
 
     return () => {
       cancelled = true;
-      if (channel) {
-        const supabase = createClient();
-        supabase.removeChannel(channel);
-      }
+      window.clearInterval(pollId);
+      if (channel) supabase.removeChannel(channel);
     };
   }, [restaurantId, station, router]);
 
@@ -204,7 +220,9 @@ function TicketCard({
 }: {
   ticket: KitchenTicket;
   station: Station;
-  nowMs: number;
+  // null during SSR + first hydration paint — see comment on KitchenLive's
+  // `now` state. We render an empty placeholder until the client kicks in.
+  nowMs: number | null;
   currency: string;
   locale: string;
 }) {
@@ -216,13 +234,19 @@ function TicketCard({
   // cheap and keeps the UI honest.
   const lines = ticket.lines.filter((l) => l.station === station);
 
-  const elapsed = Math.max(
-    0,
-    Math.floor((nowMs - new Date(ticket.createdAt).getTime()) / 1000)
-  );
+  const elapsed =
+    nowMs === null
+      ? 0
+      : Math.max(
+          0,
+          Math.floor((nowMs - new Date(ticket.createdAt).getTime()) / 1000)
+        );
   const mm = Math.floor(elapsed / 60);
   const ss = elapsed % 60;
-  const elapsedLabel = `${mm}:${ss.toString().padStart(2, "0")}`;
+  // ` ` (non-breaking space) reserves visual width during SSR so the
+  // layout doesn't reflow when the real time pops in on hydration.
+  const elapsedLabel =
+    nowMs === null ? " " : `${mm}:${ss.toString().padStart(2, "0")}`;
 
   const tone =
     elapsed >= 12 * 60
