@@ -556,7 +556,7 @@ export type Database = {
           stripe_payment_intent_id: string | null
           stripe_refund_id: string | null
           subtotal_bani: number
-          table_session_id: string
+          table_session_id: string | null
           tax_bani: number
           total_bani: number
           updated_at: string
@@ -577,7 +577,7 @@ export type Database = {
           stripe_payment_intent_id?: string | null
           stripe_refund_id?: string | null
           subtotal_bani?: number
-          table_session_id: string
+          table_session_id?: string | null
           tax_bani?: number
           total_bani?: number
           updated_at?: string
@@ -598,7 +598,7 @@ export type Database = {
           stripe_payment_intent_id?: string | null
           stripe_refund_id?: string | null
           subtotal_bani?: number
-          table_session_id?: string
+          table_session_id?: string | null
           tax_bani?: number
           total_bani?: number
           updated_at?: string
@@ -1149,6 +1149,10 @@ export type Database = {
       }
     }
     Functions: {
+      abandon_table: {
+        Args: { p_actor_user_id: string; p_session_id: string }
+        Returns: undefined
+      }
       find_or_create_table_session: {
         Args: {
           p_minutes: number
@@ -1160,6 +1164,10 @@ export type Database = {
       }
       settle_table: {
         Args: { p_actor_user_id: string; p_session_id: string }
+        Returns: undefined
+      }
+      touch_session: {
+        Args: { p_minutes: number; p_session_id: string }
         Returns: undefined
       }
     }

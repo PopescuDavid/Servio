@@ -242,6 +242,65 @@ export async function resolveNotification(formData: FormData) {
   return { ok: true as const };
 }
 
+// ---------- TABLE SETTLE / ABANDON (waiter-initiated) ---------------------
+// For the "diner paid the waiter verbally" or "group left" flows. The diner
+// never tapped a button — the waiter operates directly on the table tile.
+
+export async function settleTableDirect(formData: FormData) {
+  const active = await requireFloorStaff();
+  const supabase = createClient();
+  const sessionId = String(formData.get("session_id") ?? "");
+  if (!sessionId) throw new Error("ID sesiune lipsă");
+
+  const userId = (await supabase.auth.getUser()).data.user?.id;
+  if (!userId) throw new Error("Neautentificat");
+
+  // Sanity: confirm the session belongs to this restaurant.
+  const { data: sess } = await supabase
+    .from("table_sessions")
+    .select("id")
+    .eq("id", sessionId)
+    .eq("restaurant_id", active.restaurant_id)
+    .maybeSingle();
+  if (!sess) return { ok: false as const, error: "Sesiune inexistentă." };
+
+  const { error } = await supabase.rpc("settle_table", {
+    p_session_id: sessionId,
+    p_actor_user_id: userId,
+  });
+  if (error) throw error;
+
+  revalidatePath("/dashboard/floor");
+  return { ok: true as const };
+}
+
+export async function abandonTable(formData: FormData) {
+  const active = await requireFloorStaff();
+  const supabase = createClient();
+  const sessionId = String(formData.get("session_id") ?? "");
+  if (!sessionId) throw new Error("ID sesiune lipsă");
+
+  const userId = (await supabase.auth.getUser()).data.user?.id;
+  if (!userId) throw new Error("Neautentificat");
+
+  const { data: sess } = await supabase
+    .from("table_sessions")
+    .select("id")
+    .eq("id", sessionId)
+    .eq("restaurant_id", active.restaurant_id)
+    .maybeSingle();
+  if (!sess) return { ok: false as const, error: "Sesiune inexistentă." };
+
+  const { error } = await supabase.rpc("abandon_table", {
+    p_session_id: sessionId,
+    p_actor_user_id: userId,
+  });
+  if (error) throw error;
+
+  revalidatePath("/dashboard/floor");
+  return { ok: true as const };
+}
+
 // ---------- PUSH SUBSCRIPTIONS --------------------------------------------
 
 export async function savePushSubscription(formData: FormData) {

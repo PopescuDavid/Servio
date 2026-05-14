@@ -54,6 +54,11 @@ export type StaffTable = {
   seats: number;
   isActive: boolean;
   pendingNotificationCount: number;
+  // Active-session state so the tile can show running bill + settle/abandon
+  // even when the diner never tapped "Cere nota" (verbal-bill flow).
+  activeSessionId: string | null;
+  currentBillBani: number;
+  orderCount: number;
 };
 
 export async function listActiveNotifications(
@@ -168,7 +173,7 @@ export async function listTablesWithPending(
 ): Promise<StaffTable[]> {
   const supabase = createClient();
 
-  const [tablesRes, notifsRes] = await Promise.all([
+  const [tablesRes, notifsRes, sessionsRes] = await Promise.all([
     supabase
       .from("tables")
       .select("id, code, label, seats, is_active")
@@ -179,10 +184,17 @@ export async function listTablesWithPending(
       .select("table_id")
       .eq("restaurant_id", restaurantId)
       .eq("status", "pending"),
+    supabase
+      .from("table_sessions")
+      .select("id, table_id")
+      .eq("restaurant_id", restaurantId)
+      .eq("status", "active")
+      .gt("expires_at", new Date().toISOString()),
   ]);
 
   if (tablesRes.error) throw tablesRes.error;
   if (notifsRes.error) throw notifsRes.error;
+  if (sessionsRes.error) throw sessionsRes.error;
 
   const pendingByTable = new Map<string, number>();
   for (const row of notifsRes.data ?? []) {
@@ -192,12 +204,43 @@ export async function listTablesWithPending(
     );
   }
 
-  return (tablesRes.data ?? []).map((t) => ({
-    id: t.id,
-    code: t.code,
-    label: t.label ?? null,
-    seats: t.seats,
-    isActive: t.is_active,
-    pendingNotificationCount: pendingByTable.get(t.id) ?? 0,
-  }));
+  const sessionByTable = new Map<string, string>();
+  const sessionIds: string[] = [];
+  for (const s of sessionsRes.data ?? []) {
+    sessionByTable.set(s.table_id, s.id);
+    sessionIds.push(s.id);
+  }
+
+  // Aggregate bill per active session (one extra query — only when sessions exist).
+  const billBySession = new Map<string, { total: number; count: number }>();
+  if (sessionIds.length > 0) {
+    const { data: orders } = await supabase
+      .from("orders")
+      .select("table_session_id, total_bani")
+      .in("table_session_id", sessionIds)
+      .in("status", ["pending_payment", "paid", "preparing", "ready", "served"]);
+    for (const o of orders ?? []) {
+      if (!o.table_session_id) continue;
+      const cur = billBySession.get(o.table_session_id) ?? { total: 0, count: 0 };
+      cur.total += o.total_bani ?? 0;
+      cur.count += 1;
+      billBySession.set(o.table_session_id, cur);
+    }
+  }
+
+  return (tablesRes.data ?? []).map((t) => {
+    const sessionId = sessionByTable.get(t.id) ?? null;
+    const bill = sessionId ? billBySession.get(sessionId) : undefined;
+    return {
+      id: t.id,
+      code: t.code,
+      label: t.label ?? null,
+      seats: t.seats,
+      isActive: t.is_active,
+      pendingNotificationCount: pendingByTable.get(t.id) ?? 0,
+      activeSessionId: sessionId,
+      currentBillBani: bill?.total ?? 0,
+      orderCount: bill?.count ?? 0,
+    };
+  });
 }

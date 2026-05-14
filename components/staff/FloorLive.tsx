@@ -27,6 +27,7 @@ import {
   Receipt,
   UtensilsCrossed,
   Users,
+  X,
 } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/browser";
@@ -35,6 +36,8 @@ import { markStationServed } from "@/lib/orders/serve-actions";
 import {
   claimNotification,
   resolveNotification,
+  settleTableDirect,
+  abandonTable,
 } from "@/lib/staff/actions";
 import type {
   StaffNotification,
@@ -168,8 +171,20 @@ export function FloorLive({
 }: Props) {
   const router = useRouter();
   const [notifications, setNotifications] = useState(initialNotifications);
-  const [tables] = useState(initialTables);
-  const [now, setNow] = useState(() => Date.now());
+  const [tables, setTables] = useState(initialTables);
+  // Sync tables when the server-rendered prop changes (e.g. after settle /
+  // abandon / new session creation triggers router.refresh()). Without
+  // this, tile state stays frozen at the initial server render and the
+  // waiter would have to F5 to see a settled table return to "empty".
+  useEffect(() => {
+    setTables(initialTables);
+  }, [initialTables]);
+  // `null` during SSR + initial hydration so the elapsed-time labels on
+  // notification cards don't produce different text server vs client
+  // (server renders `0:31`, client hydrates a second later with `0:32` →
+  // hydration error). The useEffect below sets it on mount + ticks every
+  // second.
+  const [now, setNow] = useState<number | null>(null);
 
   // Keys we've already chimed on. Each refresh, we compute the current
   // keys via readyKeys(n) and ping once if any new key shows up. This
@@ -202,8 +217,11 @@ export function FloorLive({
     seenKeys.current = nextKeys;
   }, [initialNotifications]);
 
-  // Tick once a second so the relative-time labels stay fresh.
+  // Tick once a second so the relative-time labels stay fresh. First call
+  // is in useEffect (client-only) so SSR renders nowMs=null and we don't
+  // get a hydration mismatch.
   useEffect(() => {
+    setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
@@ -220,6 +238,15 @@ export function FloorLive({
     const supabase = createClient();
     let channel: ReturnType<typeof supabase.channel> | null = null;
     let cancelled = false;
+    // Same visibility-aware poll fallback we use on KitchenLive — see note
+    // there. Floor view has THREE separate event sources (notifications,
+    // orders, table_sessions); if any one of them silently drops the
+    // websocket we still see updates within 10s.
+    let realtimeOk = false;
+    const pollId = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      if (!realtimeOk) router.refresh();
+    }, 10000);
 
     (async () => {
       const {
@@ -249,20 +276,47 @@ export function FloorLive({
             router.refresh();
           }
         )
+        .on(
+          "postgres_changes",
+          {
+            // Order INSERT/UPDATE: a new order arriving (place) or status
+            // transitioning (settle → paid, abandon → cancelled). Refresh
+            // so the table tiles + bill totals stay current across all
+            // open floor-view tabs (multiple waiters in the same shift).
+            event: "*",
+            schema: "public",
+            table: "orders",
+            filter: `restaurant_id=eq.${restaurantId}`,
+          },
+          () => router.refresh()
+        )
+        .on(
+          "postgres_changes",
+          {
+            // table_sessions status changes (active → closed/expired/abandoned)
+            // are what drives a tile back to the "empty" state. Without this
+            // subscription a second waiter sitting next to the bar would
+            // keep seeing a settled table as active.
+            event: "*",
+            schema: "public",
+            table: "table_sessions",
+            filter: `restaurant_id=eq.${restaurantId}`,
+          },
+          () => router.refresh()
+        )
         .subscribe((status) => {
-          if (status !== "SUBSCRIBED" && process.env.NODE_ENV !== "production") {
+          realtimeOk = status === "SUBSCRIBED";
+          if (process.env.NODE_ENV !== "production") {
             // eslint-disable-next-line no-console
-            console.warn("[floor realtime] channel status:", status);
+            console.log("[floor realtime]", status);
           }
         });
     })();
 
     return () => {
       cancelled = true;
-      if (channel) {
-        const supabase = createClient();
-        supabase.removeChannel(channel);
-      }
+      window.clearInterval(pollId);
+      if (channel) supabase.removeChannel(channel);
     };
   }, [restaurantId, router]);
 
@@ -275,6 +329,8 @@ export function FloorLive({
       ),
     [notifications]
   );
+
+  const [actionTable, setActionTable] = useState<StaffTable | null>(null);
 
   return (
     <div className="flex-1 flex flex-col gap-6 px-4 sm:px-6 py-5">
@@ -302,11 +358,23 @@ export function FloorLive({
                 key={t.id}
                 table={t}
                 alerting={!!alert}
+                onOpen={setActionTable}
               />
             );
           })}
         </div>
       </section>
+
+      {actionTable ? (
+        <TableActionSheet
+          table={actionTable}
+          onClose={() => setActionTable(null)}
+          onResolved={() => {
+            setActionTable(null);
+            router.refresh();
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -320,7 +388,7 @@ function NotificationFeed({
   onChanged,
 }: {
   notifications: StaffNotification[];
-  nowMs: number;
+  nowMs: number | null;
   hasBarStaff: boolean;
   onChanged: () => void;
 }) {
@@ -381,7 +449,9 @@ function NotificationCard({
   onChanged,
 }: {
   notification: StaffNotification;
-  nowMs: number;
+  // null during SSR + first hydration paint; see comment on FloorLive's
+  // `now` state. Elapsed-time label is hidden until the client takes over.
+  nowMs: number | null;
   hasBarStaff: boolean;
   onChanged: () => void;
 }) {
@@ -394,10 +464,13 @@ function NotificationCard({
   const [kitchenServedLocal, setKitchenServedLocal] = useState(false);
   const [barServedLocal, setBarServedLocal] = useState(false);
 
-  const elapsed = Math.max(
-    0,
-    Math.floor((nowMs - new Date(n.createdAt).getTime()) / 1000)
-  );
+  const elapsed =
+    nowMs === null
+      ? 0
+      : Math.max(
+          0,
+          Math.floor((nowMs - new Date(n.createdAt).getTime()) / 1000)
+        );
   const minutes = Math.floor(elapsed / 60);
   const seconds = elapsed % 60;
   const elapsedLabel = `${minutes}:${seconds.toString().padStart(2, "0")}`;
@@ -1044,16 +1117,24 @@ function StationPill({
 function TableTile({
   table,
   alerting,
+  onOpen,
 }: {
   table: StaffTable;
   alerting: boolean;
+  onOpen: (table: StaffTable) => void;
 }) {
+  const hasSession = table.activeSessionId !== null;
+  const hasBill = table.orderCount > 0;
   return (
-    <div
-      className={`rounded-md p-3 min-h-[88px] flex flex-col justify-between border transition-colors ${
+    <button
+      type="button"
+      onClick={() => onOpen(table)}
+      className={`text-left rounded-md p-3 min-h-[88px] flex flex-col justify-between border transition-colors ${
         alerting
           ? "bg-[#3a1a14] border-[#b8331d]/70"
-          : "bg-white/[0.04] border-white/10"
+          : hasSession
+            ? "bg-action/15 border-action/40 hover:bg-action/20"
+            : "bg-white/[0.04] border-white/10 hover:bg-white/[0.07]"
       }`}
     >
       <div className="flex items-start justify-between gap-1">
@@ -1064,9 +1145,198 @@ function TableTile({
           <span className="inline-block size-2 rounded-full bg-[#ff8a72] animate-ping-slow" />
         ) : null}
       </div>
-      <div className="flex items-center gap-1.5 text-fine text-white/50">
-        <Users size={12} strokeWidth={1.75} />
-        {table.seats}
+      {hasBill ? (
+        <div className="text-fine text-white">
+          <div className="font-semibold tabular-nums">
+            {(table.currentBillBani / 100).toLocaleString("ro-RO", {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}{" "}
+            lei
+          </div>
+          <div className="text-white/60">
+            {table.orderCount} {table.orderCount === 1 ? "comandă" : "comenzi"}
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center gap-1.5 text-fine text-white/50">
+          <Users size={12} strokeWidth={1.75} />
+          {table.seats}
+        </div>
+      )}
+    </button>
+  );
+}
+
+// -----------------------------------------------------------------
+// Action sheet shown when the waiter taps a table tile. Lets them settle
+// (paid in person, no app-side check_requested) or abandon (group left
+// without paying). Works regardless of whether a notification exists.
+// -----------------------------------------------------------------
+
+function TableActionSheet({
+  table,
+  onClose,
+  onResolved,
+}: {
+  table: StaffTable;
+  onClose: () => void;
+  onResolved: () => void;
+}) {
+  const [busy, startTransition] = useTransition();
+  const [confirm, setConfirm] = useState<"settle" | "abandon" | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const hasSession = table.activeSessionId !== null;
+  const hasBill = table.orderCount > 0;
+  const billLei = (table.currentBillBani / 100).toLocaleString("ro-RO", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+
+  const doSettle = () => {
+    if (!table.activeSessionId) return;
+    setErrorMsg(null);
+    const fd = new FormData();
+    fd.append("session_id", table.activeSessionId);
+    startTransition(async () => {
+      try {
+        const r = await settleTableDirect(fd);
+        if (!r.ok) {
+          setErrorMsg(r.error ?? "Eroare.");
+          return;
+        }
+        onResolved();
+      } catch {
+        setErrorMsg("Eroare. Încearcă din nou.");
+      }
+    });
+  };
+
+  const doAbandon = () => {
+    if (!table.activeSessionId) return;
+    setErrorMsg(null);
+    const fd = new FormData();
+    fd.append("session_id", table.activeSessionId);
+    startTransition(async () => {
+      try {
+        const r = await abandonTable(fd);
+        if (!r.ok) {
+          setErrorMsg(r.error ?? "Eroare.");
+          return;
+        }
+        onResolved();
+      } catch {
+        setErrorMsg("Eroare. Încearcă din nou.");
+      }
+    });
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-[2500] flex items-end sm:items-center justify-center"
+    >
+      <button
+        type="button"
+        aria-label="Închide"
+        onClick={onClose}
+        className="absolute inset-0 bg-black/50"
+      />
+      <div className="relative bg-[#1d1d1f] text-white w-full sm:max-w-[460px] rounded-t-lg sm:rounded-lg p-5 sm:p-6 shadow-product">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-tagline font-display font-semibold">
+              Masa {table.code}
+              {table.label ? (
+                <span className="text-white/50 font-normal ml-2">
+                  · {table.label}
+                </span>
+              ) : null}
+            </h3>
+            <p className="text-fine text-white/60 mt-0.5">
+              {hasBill
+                ? `${billLei} lei · ${table.orderCount} ${table.orderCount === 1 ? "comandă" : "comenzi"}`
+                : hasSession
+                  ? "Sesiune deschisă, fără comenzi încă"
+                  : "Masă goală"}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Închide"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-white/60 hover:bg-white/10"
+          >
+            <X size={18} strokeWidth={1.75} />
+          </button>
+        </div>
+
+        {errorMsg ? (
+          <p className="mt-3 text-caption text-[#ff8a72]">{errorMsg}</p>
+        ) : null}
+
+        {!hasSession ? (
+          <p className="mt-5 text-caption text-white/60">
+            Masa nu are sesiune activă. Diner-ul scanează QR-ul ca să comande.
+          </p>
+        ) : confirm === null ? (
+          <div className="mt-5 flex flex-col gap-2">
+            <button
+              type="button"
+              disabled={!hasBill || busy}
+              onClick={() => setConfirm("settle")}
+              className="h-12 rounded-pill bg-action text-white text-body font-medium disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              Confirmă plata
+              {hasBill ? ` · ${billLei} lei` : ""}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirm("abandon")}
+              className="h-12 rounded-pill border border-white/20 text-white text-body hover:bg-white/5"
+            >
+              Eliberează masa (fără plată)
+            </button>
+            {!hasBill ? (
+              <p className="mt-1 text-fine text-white/50 text-center">
+                Confirmarea plății devine disponibilă după prima comandă.
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          <div className="mt-5">
+            <p className="text-body text-white/80 mb-4">
+              {confirm === "settle"
+                ? `Confirmi că nota de ${billLei} lei a fost plătită? Comenzile devin „plătite" și masa se închide.`
+                : `Eliberezi masa fără să încasezi? Comenzile devin „anulate" — folosește asta doar dacă grupul a plecat fără să plătească.`}
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirm(null)}
+                className="flex-1 h-11 rounded-pill border border-white/20 text-white text-caption hover:bg-white/5"
+              >
+                Înapoi
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={confirm === "settle" ? doSettle : doAbandon}
+                className={`flex-1 h-11 rounded-pill text-white text-caption font-medium disabled:opacity-60 ${
+                  confirm === "settle"
+                    ? "bg-action"
+                    : "bg-[#b8331d]"
+                }`}
+              >
+                {busy ? "Se procesează…" : "Confirm"}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
