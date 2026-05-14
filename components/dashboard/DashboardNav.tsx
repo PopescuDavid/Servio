@@ -25,8 +25,8 @@ import {
   type LucideIcon,
   Martini,
   Menu,
+  Settings,
   Users,
-  Users2,
   X,
 } from "lucide-react";
 
@@ -39,7 +39,7 @@ export type NavIconKey =
   | "kitchen"
   | "bar"
   | "menu"
-  | "team";
+  | "settings";
 
 export type NavItem = {
   href: string;
@@ -68,7 +68,7 @@ const NAV_ICONS: Record<NavIconKey, LucideIcon> = {
   kitchen: ChefHat,
   bar: Martini,
   menu: BookOpen,
-  team: Users2,
+  settings: Settings,
 };
 
 function isActiveLink(pathname: string, href: string): boolean {

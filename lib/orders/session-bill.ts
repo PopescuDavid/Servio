@@ -15,6 +15,11 @@ export type SessionBillLine = {
   unitPriceBani: number;
   lineTotalBani: number;
   selections: Array<{ label: string; priceDeltaBani: number }>;
+  // Per-item lifecycle: pending → preparing → ready → served (or cancelled).
+  // Lives on `order_items.status`. The order-level status tracks payment,
+  // NOT kitchen progress, so this is the source of truth for "is the food
+  // still owed to the table".
+  status: string;
 };
 
 export type SessionBillOrder = {
@@ -35,6 +40,13 @@ export type SessionBill = {
   totalBani: number;
   itemCount: number;
   orderCount: number;
+  // Aggregate of items still owed to the table (status in pending/
+  // preparing/ready). Used by the waiter's settle gate so we never close
+  // a table while the kitchen is still cooking or food is sitting on
+  // the pass.
+  unservedItemCount: number;
+  preparingItemCount: number;
+  readyItemCount: number;
 };
 
 const COUNTED_STATUSES = [
@@ -78,20 +90,33 @@ export async function loadSessionBill(
       totalBani: 0,
       itemCount: 0,
       orderCount: 0,
+      unservedItemCount: 0,
+      preparingItemCount: 0,
+      readyItemCount: 0,
     };
   }
 
   const orderIds = orders.map((o) => o.id);
   const { data: items } = await admin
     .from("order_items")
-    .select("id, order_id, name_snapshot, unit_price_bani_snapshot, quantity, line_total_bani, options_snapshot")
+    .select("id, order_id, name_snapshot, unit_price_bani_snapshot, quantity, line_total_bani, options_snapshot, status")
     .in("order_id", orderIds)
     .order("created_at", { ascending: true });
 
   const itemsByOrder = new Map<string, SessionBillLine[]>();
   let itemCount = 0;
+  let unservedItemCount = 0;
+  let preparingItemCount = 0;
+  let readyItemCount = 0;
   for (const it of items ?? []) {
     itemCount += it.quantity;
+    if (it.status === "pending" || it.status === "preparing") {
+      preparingItemCount += it.quantity;
+      unservedItemCount += it.quantity;
+    } else if (it.status === "ready") {
+      readyItemCount += it.quantity;
+      unservedItemCount += it.quantity;
+    }
     const sel = Array.isArray(it.options_snapshot)
       ? (it.options_snapshot as Array<{ choice_label?: string; price_delta_bani?: number }>).map((s) => ({
           label: s.choice_label ?? "",
@@ -106,6 +131,7 @@ export async function loadSessionBill(
       unitPriceBani: it.unit_price_bani_snapshot,
       lineTotalBani: it.line_total_bani,
       selections: sel,
+      status: it.status,
     });
     itemsByOrder.set(it.order_id, list);
   }
@@ -138,6 +164,9 @@ export async function loadSessionBill(
     totalBani,
     itemCount,
     orderCount: orders.length,
+    unservedItemCount,
+    preparingItemCount,
+    readyItemCount,
   };
 }
 

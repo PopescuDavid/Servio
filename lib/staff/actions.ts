@@ -23,7 +23,11 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { getActiveMembership } from "@/lib/auth/current";
 import { sendPushToRestaurant } from "@/lib/staff/push";
-import { loadSessionBillBySlug } from "@/lib/orders/session-bill";
+import {
+  loadSessionBill,
+  loadSessionBillBySlug,
+  type SessionBill,
+} from "@/lib/orders/session-bill";
 import type { Database } from "@/lib/database.types";
 
 const FLOOR_ROLES = new Set<Database["public"]["Enums"]["member_role"]>([
@@ -264,6 +268,53 @@ export async function settleTableDirect(formData: FormData) {
     .maybeSingle();
   if (!sess) return { ok: false as const, error: "Sesiune inexistentă." };
 
+  // Gate: refuse to close the table while the kitchen/bar still owes the
+  // diner food. `order_items.status in (pending, preparing, ready)` means
+  // either still cooking or sitting on the pass — closing now would lose
+  // the work. We use the admin client because the membership check above
+  // already authorized this staff member for this restaurant.
+  //
+  // Abandon is intentionally NOT gated — it's the escape hatch when the
+  // group leaves or the kitchen is stuck. See `abandonTable` below.
+  const admin = createAdminClient();
+  const { data: openOrders } = await admin
+    .from("orders")
+    .select("id")
+    .eq("table_session_id", sessionId)
+    .in("status", ["pending_payment", "paid", "preparing", "ready"]);
+  const openOrderIds = (openOrders ?? []).map((o) => o.id);
+  if (openOrderIds.length > 0) {
+    const { data: unserved } = await admin
+      .from("order_items")
+      .select("status, quantity")
+      .in("order_id", openOrderIds)
+      .in("status", ["pending", "preparing", "ready"]);
+    if (unserved && unserved.length > 0) {
+      let preparing = 0;
+      let ready = 0;
+      for (const row of unserved) {
+        const q = row.quantity ?? 1;
+        if (row.status === "ready") ready += q;
+        else preparing += q;
+      }
+      const parts: string[] = [];
+      if (ready > 0) {
+        parts.push(
+          `${ready} ${ready === 1 ? "articol" : "articole"} de ridicat`
+        );
+      }
+      if (preparing > 0) {
+        parts.push(
+          `${preparing} ${preparing === 1 ? "articol" : "articole"} în pregătire`
+        );
+      }
+      return {
+        ok: false as const,
+        error: `Nu poți închide masa: ${parts.join(" și ")}. Marchează-le „servit" înainte.`,
+      };
+    }
+  }
+
   const { error } = await supabase.rpc("settle_table", {
     p_session_id: sessionId,
     p_actor_user_id: userId,
@@ -299,6 +350,37 @@ export async function abandonTable(formData: FormData) {
 
   revalidatePath("/dashboard/floor");
   return { ok: true as const };
+}
+
+// ---------- READ: TABLE BILL (waiter inspects details) -------------------
+
+// Fetches the full bill for a single table — every order, every line,
+// every selection — so the floor view's table action sheet can show the
+// waiter the complete picture before they settle or abandon.
+//
+// Uses `loadSessionBill` under the hood (admin client) but only AFTER
+// verifying the table belongs to the caller's active restaurant. The
+// admin escalation is gated by the membership check; RLS would also block
+// cross-tenant access at the DB level (defense in depth).
+export async function getTableBillForStaff(
+  tableId: string
+): Promise<{ ok: true; bill: SessionBill | null } | { ok: false; error: string }> {
+  if (!tableId) return { ok: false, error: "ID masă lipsă." };
+  const active = await requireFloorStaff();
+  const supabase = createClient();
+
+  const { data: tbl, error } = await supabase
+    .from("tables")
+    .select("id, restaurant_id")
+    .eq("id", tableId)
+    .maybeSingle();
+  if (error) return { ok: false, error: "Eroare la căutarea mesei." };
+  if (!tbl || tbl.restaurant_id !== active.restaurant_id) {
+    return { ok: false, error: "Masă invalidă." };
+  }
+
+  const bill = await loadSessionBill(active.restaurant_id, tableId);
+  return { ok: true, bill };
 }
 
 // ---------- PUSH SUBSCRIPTIONS --------------------------------------------

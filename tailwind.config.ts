@@ -11,6 +11,8 @@ const config: Config = {
         canvas: "#ffffff",
         parchment: "#f5f5f7",
         pearl: "#fafafc",
+        cream: "#f9f5ee",
+        "cream-deep": "#ede4d3",
         hairline: "#e0e0e0",
         divider: "#f0f0f0",
         action: "#0066cc",
@@ -37,6 +39,13 @@ const config: Config = {
           "Inter",
           "sans-serif",
         ],
+        serif: [
+          "Fraunces",
+          "Cormorant Garamond",
+          "Georgia",
+          "Times New Roman",
+          "serif",
+        ],
       },
       fontSize: {
         "hero-display": ["56px", { lineHeight: "1.07", letterSpacing: "-0.028em" }],
@@ -58,6 +67,8 @@ const config: Config = {
       },
       boxShadow: {
         product: "rgba(0, 0, 0, 0.22) 3px 5px 30px 0px",
+        lift: "0 1px 2px rgba(0,0,0,0.04), 0 8px 24px -8px rgba(20,16,12,0.18)",
+        card: "0 1px 2px rgba(0,0,0,0.04), 0 1px 3px rgba(20,16,12,0.06)",
       },
       spacing: {
         section: "80px",

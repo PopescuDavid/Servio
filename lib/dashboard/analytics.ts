@@ -32,6 +32,26 @@ export type DailyPoint = {
   orderCount: number;
 };
 
+export type HourlyPoint = {
+  // 0..23 hour-of-day in the restaurant's timezone.
+  hour: number;
+  revenueBani: number;
+  orderCount: number;
+};
+
+// Acceptable range sizes for the selectable sales window. Centralized so
+// the URL parser, the selector UI, and the analytics fetchers can all
+// import the same source of truth.
+export const RANGE_OPTIONS = [7, 14, 30, 90] as const;
+export type RangeDays = (typeof RANGE_OPTIONS)[number];
+
+export function parseRangeDays(raw: string | undefined): RangeDays {
+  const n = Number(raw);
+  return (RANGE_OPTIONS as readonly number[]).includes(n)
+    ? (n as RangeDays)
+    : 14;
+}
+
 export type ItemRow = {
   itemId: string | null;
   name: string;
@@ -206,6 +226,62 @@ export async function getDailyRevenue(
   return Array.from(buckets.values()).sort((a, b) =>
     a.day < b.day ? -1 : 1
   );
+}
+
+// Group paid orders into 24 hour-of-day buckets across the same window
+// used by getDailyRevenue. Lets the dashboard surface peak hours so the
+// owner can staff/prep accordingly — the highest-leverage operational
+// signal we can derive from existing data without new instrumentation.
+export async function getHourlyDistribution(
+  restaurantId: string,
+  tz: string,
+  days = 14,
+  now: Date = new Date()
+): Promise<HourlyPoint[]> {
+  const supabase = createClient();
+
+  const todayYmd = ymd(now, tz);
+  const todayStart = localMidnightUtc(todayYmd, tz);
+  const tomorrowStart = new Date(todayStart.getTime() + 24 * 60 * 60 * 1000);
+  const windowStart = new Date(
+    todayStart.getTime() - (days - 1) * 24 * 60 * 60 * 1000
+  );
+
+  const { data, error } = await supabase
+    .from("orders")
+    .select("total_bani, paid_at, status")
+    .eq("restaurant_id", restaurantId)
+    .in("status", [...COUNTED_STATUSES])
+    .not("paid_at", "is", null)
+    .gte("paid_at", windowStart.toISOString())
+    .lt("paid_at", tomorrowStart.toISOString());
+
+  if (error) throw error;
+
+  const buckets: HourlyPoint[] = Array.from({ length: 24 }, (_, i) => ({
+    hour: i,
+    revenueBani: 0,
+    orderCount: 0,
+  }));
+
+  // Format the paid-at instant in the restaurant's timezone and extract
+  // the hour part. `hourCycle: "h23"` keeps 00..23 (avoids 12-hour AM/PM).
+  const hourFmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hour: "2-digit",
+    hourCycle: "h23",
+  });
+
+  for (const row of data ?? []) {
+    if (!row.paid_at) continue;
+    const hour = Number(hourFmt.format(new Date(row.paid_at)));
+    if (Number.isFinite(hour) && hour >= 0 && hour <= 23) {
+      buckets[hour].revenueBani += row.total_bani ?? 0;
+      buckets[hour].orderCount += 1;
+    }
+  }
+
+  return buckets;
 }
 
 export async function getTopBottomItems(

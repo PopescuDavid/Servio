@@ -154,29 +154,11 @@ export function ItemDetail({ item, editingIndex, initialLine, onClose }: Props) 
       onClick={onClose}
     >
       <div
-        className="bg-canvas w-full sm:max-w-[560px] sm:rounded-lg rounded-t-lg p-6 sm:p-8 flex flex-col gap-5 max-h-[85vh] overflow-y-auto"
+        className="bg-canvas w-full sm:max-w-[560px] sm:rounded-lg rounded-t-lg flex flex-col max-h-[88vh] overflow-hidden shadow-product"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex-1 min-w-0">
-            <h3 className="text-ink text-display-md sm:text-display-md leading-tight">
-              {item.name}
-            </h3>
-            {portion ? (
-              <div className="text-caption text-ink-muted mt-1">{portion}</div>
-            ) : null}
-          </div>
-          <button
-            aria-label={t("close")}
-            onClick={onClose}
-            className="bg-parchment rounded-full w-9 h-9 flex items-center justify-center text-ink shrink-0"
-          >
-            <X size={18} strokeWidth={1.75} />
-          </button>
-        </div>
-
         <div
-          className="w-full h-[180px] sm:h-[220px] rounded-md overflow-hidden"
+          className="relative w-full h-[220px] sm:h-[260px] shrink-0"
           style={
             item.imageUrl
               ? undefined
@@ -192,8 +174,47 @@ export function ItemDetail({ item, editingIndex, initialLine, onClose }: Props) 
               alt=""
               className="w-full h-full object-cover"
             />
-          ) : null}
+          ) : (
+            <div
+              className="absolute inset-0 flex items-center justify-center text-white/80 font-serif"
+              style={{
+                fontSize: "72px",
+                fontVariationSettings: "'opsz' 144",
+                fontWeight: 500,
+              }}
+            >
+              {item.name.charAt(0).toUpperCase()}
+            </div>
+          )}
+          <div
+            aria-hidden
+            className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/40 to-transparent"
+          />
+          <button
+            aria-label={t("close")}
+            onClick={onClose}
+            className="absolute top-3 right-3 bg-canvas/95 backdrop-blur-sm rounded-full w-9 h-9 flex items-center justify-center text-ink shadow-md hover:bg-canvas"
+          >
+            <X size={18} strokeWidth={1.75} />
+          </button>
         </div>
+
+        <div className="flex-1 overflow-y-auto p-6 sm:p-8 flex flex-col gap-5">
+          <div>
+            <h3
+              className="text-ink leading-tight font-serif tracking-[-0.01em]"
+              style={{
+                fontSize: "clamp(26px, 5vw, 32px)",
+                fontVariationSettings: "'opsz' 144",
+                fontWeight: 500,
+              }}
+            >
+              {item.name}
+            </h3>
+            {portion ? (
+              <div className="text-caption text-ink-muted mt-1">{portion}</div>
+            ) : null}
+          </div>
 
         {item.description ? (
           <p className="text-body text-ink">{item.description}</p>
@@ -273,15 +294,16 @@ export function ItemDetail({ item, editingIndex, initialLine, onClose }: Props) 
           </div>
         </div>
 
-        <button
-          onClick={onAdd}
-          disabled={missingRequired}
-          className="bg-action text-white rounded-pill py-3.5 px-7 text-[18px] font-light w-full mt-2 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {missingRequired
-            ? t("pick_an_option")
-            : `${isEditing ? t("save_changes") : t("add_to_order")} · ${formatPrice(total)}`}
-        </button>
+          <button
+            onClick={onAdd}
+            disabled={missingRequired}
+            className="bg-ink text-white rounded-pill py-3.5 px-7 text-body font-semibold tracking-[-0.005em] w-full mt-2 shadow-[0_10px_28px_-10px_rgba(0,0,0,0.45)] hover:bg-ink-80 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          >
+            {missingRequired
+              ? t("pick_an_option")
+              : `${isEditing ? t("save_changes") : t("add_to_order")} · ${formatPrice(total)}`}
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -38,12 +38,14 @@ import {
   resolveNotification,
   settleTableDirect,
   abandonTable,
+  getTableBillForStaff,
 } from "@/lib/staff/actions";
 import type {
   StaffNotification,
   StaffOrderLine,
   StaffTable,
 } from "@/lib/staff/notifications";
+import type { SessionBill } from "@/lib/orders/session-bill";
 
 type Props = {
   restaurantId: string;
@@ -330,7 +332,18 @@ export function FloorLive({
     [notifications]
   );
 
-  const [actionTable, setActionTable] = useState<StaffTable | null>(null);
+  // Store only the id of the table the waiter tapped — the actual row is
+  // derived from `tables` on every render so realtime updates (new order,
+  // settle/abandon by another waiter, session expiry) flow into the open
+  // sheet instead of leaving it frozen on the tap-time snapshot.
+  const [actionTableId, setActionTableId] = useState<string | null>(null);
+  const actionTable = useMemo(
+    () =>
+      actionTableId
+        ? tables.find((t) => t.id === actionTableId) ?? null
+        : null,
+    [tables, actionTableId]
+  );
 
   return (
     <div className="flex-1 flex flex-col gap-6 px-4 sm:px-6 py-5">
@@ -358,7 +371,7 @@ export function FloorLive({
                 key={t.id}
                 table={t}
                 alerting={!!alert}
-                onOpen={setActionTable}
+                onOpen={(table) => setActionTableId(table.id)}
               />
             );
           })}
@@ -368,9 +381,9 @@ export function FloorLive({
       {actionTable ? (
         <TableActionSheet
           table={actionTable}
-          onClose={() => setActionTable(null)}
+          onClose={() => setActionTableId(null)}
           onResolved={() => {
-            setActionTable(null);
+            setActionTableId(null);
             router.refresh();
           }}
         />
@@ -1187,12 +1200,85 @@ function TableActionSheet({
   const [confirm, setConfirm] = useState<"settle" | "abandon" | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Detailed bill (orders + lines + selections) loaded lazily after the
+  // sheet opens. The settle/abandon code paths below DON'T depend on this
+  // for the action itself — they still operate off `table.activeSessionId`
+  // and `table.currentBillBani`. The bill data drives the unserved-items
+  // gate + the informational bill panel.
+  const [bill, setBill] = useState<SessionBill | null>(null);
+  const [billState, setBillState] = useState<"idle" | "loading" | "error">(
+    "idle"
+  );
+
+  // Re-fetch the detailed bill whenever the parent's realtime-driven
+  // aggregates change (new order placed, settle/abandon by another
+  // waiter, session swap). Keyed on session + count + total so the panel
+  // tracks reality. We KEEP the previous bill on screen while the fresh
+  // one loads — only the very first fetch flips state to "loading", so
+  // the panel doesn't flash on every diner order.
+  useEffect(() => {
+    if (!table.id) return;
+    let cancelled = false;
+    setBillState((s) => (bill ? s : "loading"));
+    (async () => {
+      try {
+        const r = await getTableBillForStaff(table.id);
+        if (cancelled) return;
+        if (!r.ok) {
+          setBillState("error");
+          return;
+        }
+        setBill(r.bill);
+        setBillState("idle");
+      } catch {
+        if (!cancelled) setBillState("error");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // `bill` is intentionally omitted — including it would loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    table.id,
+    table.activeSessionId,
+    table.orderCount,
+    table.currentBillBani,
+  ]);
+
   const hasSession = table.activeSessionId !== null;
   const hasBill = table.orderCount > 0;
   const billLei = (table.currentBillBani / 100).toLocaleString("ro-RO", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
+
+  // Settle gate: matches the server-side check in `settleTableDirect`.
+  // Fail closed — until we have a confirmed bill snapshot we don't know
+  // whether items are still cooking, so the button stays disabled. The
+  // server gate is authoritative, but the UI must not flash as enabled
+  // during the load window or the waiter can race it with a fast tap.
+  const billReady = bill !== null && billState === "idle";
+  const preparingItems = bill?.preparingItemCount ?? 0;
+  const readyItems = bill?.readyItemCount ?? 0;
+  const unservedItems = bill?.unservedItemCount ?? 0;
+  const hasUnservedItems = unservedItems > 0;
+  const settleBlocked = !billReady || hasUnservedItems;
+  const unservedReason = (() => {
+    if (!hasUnservedItems) return null;
+    const parts: string[] = [];
+    if (readyItems > 0) {
+      parts.push(
+        `${readyItems} ${readyItems === 1 ? "articol" : "articole"} de ridicat de la pass`
+      );
+    }
+    if (preparingItems > 0) {
+      parts.push(
+        `${preparingItems} ${preparingItems === 1 ? "articol" : "articole"} încă în pregătire`
+      );
+    }
+    return parts.join(" · ");
+  })();
 
   const doSettle = () => {
     if (!table.activeSessionId) return;
@@ -1244,18 +1330,21 @@ function TableActionSheet({
         onClick={onClose}
         className="absolute inset-0 bg-black/50"
       />
-      <div className="relative bg-[#1d1d1f] text-white w-full sm:max-w-[460px] rounded-t-lg sm:rounded-lg p-5 sm:p-6 shadow-product">
+      <div className="relative bg-[#1d1d1f] text-white w-full sm:max-w-[520px] rounded-t-lg sm:rounded-lg p-5 sm:p-6 shadow-product max-h-[92vh] overflow-y-auto">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h3 className="text-tagline font-display font-semibold">
+            {/* Rendered as <div> instead of <h3> so it doesn't inherit the
+                global heading color (#1d1d1f) and disappear on the dark
+                sheet background. */}
+            <div className="text-tagline font-display font-semibold text-white">
               Masa {table.code}
               {table.label ? (
-                <span className="text-white/50 font-normal ml-2">
+                <span className="text-white/55 font-normal ml-2">
                   · {table.label}
                 </span>
               ) : null}
-            </h3>
-            <p className="text-fine text-white/60 mt-0.5">
+            </div>
+            <p className="text-caption text-white/65 mt-1 tabular-nums">
               {hasBill
                 ? `${billLei} lei · ${table.orderCount} ${table.orderCount === 1 ? "comandă" : "comenzi"}`
                 : hasSession
@@ -1277,6 +1366,10 @@ function TableActionSheet({
           <p className="mt-3 text-caption text-[#ff8a72]">{errorMsg}</p>
         ) : null}
 
+        {hasSession && hasBill ? (
+          <TableBillPanel state={billState} bill={bill} />
+        ) : null}
+
         {!hasSession ? (
           <p className="mt-5 text-caption text-white/60">
             Masa nu are sesiune activă. Diner-ul scanează QR-ul ca să comande.
@@ -1285,7 +1378,7 @@ function TableActionSheet({
           <div className="mt-5 flex flex-col gap-2">
             <button
               type="button"
-              disabled={!hasBill || busy}
+              disabled={!hasBill || busy || settleBlocked}
               onClick={() => setConfirm("settle")}
               className="h-12 rounded-pill bg-action text-white text-body font-medium disabled:opacity-40 disabled:cursor-not-allowed"
             >
@@ -1303,6 +1396,19 @@ function TableActionSheet({
             {!hasBill ? (
               <p className="mt-1 text-fine text-white/50 text-center">
                 Confirmarea plății devine disponibilă după prima comandă.
+              </p>
+            ) : hasUnservedItems ? (
+              <p className="mt-1 text-fine text-[#f6c453] text-center">
+                Nu poți închide masa încă: {unservedReason}. Marchează totul
+                „servit" întâi.
+              </p>
+            ) : billState === "loading" ? (
+              <p className="mt-1 text-fine text-white/50 text-center">
+                Se verifică starea comenzilor…
+              </p>
+            ) : billState === "error" ? (
+              <p className="mt-1 text-fine text-[#f6c453] text-center">
+                Nu am putut verifica starea comenzilor. Reîncearcă.
               </p>
             ) : null}
           </div>
@@ -1340,4 +1446,205 @@ function TableActionSheet({
       </div>
     </div>
   );
+}
+
+// -----------------------------------------------------------------
+// TableBillPanel — read-only inspector embedded in TableActionSheet.
+//
+// Groups every order placed during the active session with quantity,
+// line totals, option selections, and per-line + per-order status pills.
+// Totals at the bottom mirror the diner's "Cere nota" sheet so what the
+// waiter sees and what the diner saw match.
+//
+// Mutations stay in TableActionSheet — this component is purely
+// informational; do not add server-action handlers here.
+// -----------------------------------------------------------------
+function TableBillPanel({
+  state,
+  bill,
+}: {
+  state: "idle" | "loading" | "error";
+  bill: SessionBill | null;
+}) {
+  if (state === "loading") {
+    return (
+      <div className="mt-4 rounded-md border border-white/10 bg-white/[0.03] p-4 text-fine text-white/60">
+        Se încarcă detaliile…
+      </div>
+    );
+  }
+  if (state === "error") {
+    return (
+      <div className="mt-4 rounded-md border border-[#b8331d]/40 bg-[#3a1a14] p-3 text-fine text-[#ff8a72]">
+        Nu am putut încărca detaliile mesei. Încearcă să închizi și să redeschizi.
+      </div>
+    );
+  }
+  if (!bill || bill.orders.length === 0) return null;
+
+  const totalLei = (n: number) =>
+    (n / 100).toLocaleString("ro-RO", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+
+  return (
+    <div className="mt-4 rounded-md border border-white/10 bg-white/[0.03] overflow-hidden">
+      <header className="px-4 py-3 border-b border-white/10 flex items-baseline justify-between gap-3">
+        <span className="text-caption uppercase tracking-wider text-white/65 font-semibold">
+          Detalii comandă
+        </span>
+        <span className="text-caption text-white/65 tabular-nums">
+          {bill.orderCount}{" "}
+          {bill.orderCount === 1 ? "comandă" : "comenzi"} ·{" "}
+          {bill.itemCount}{" "}
+          {bill.itemCount === 1 ? "articol" : "articole"}
+        </span>
+      </header>
+
+      <ul className="divide-y divide-white/10">
+        {bill.orders.map((order, idx) => (
+          <li key={order.id} className="px-4 py-3.5">
+            <div className="flex items-baseline justify-between gap-3 mb-2.5">
+              <div className="flex items-baseline gap-2 flex-wrap">
+                <span className="text-body font-semibold text-white">
+                  Comanda #{idx + 1}
+                </span>
+                <span className="text-caption text-white/55 tabular-nums">
+                  {formatOrderTime(order.createdAt)}
+                </span>
+                <OrderStatusPill status={order.status} />
+              </div>
+              <span className="text-body font-semibold tabular-nums text-white">
+                {totalLei(order.totalBani)} lei
+              </span>
+            </div>
+
+            <ul className="flex flex-col gap-2">
+              {order.lines.map((line) => (
+                <li
+                  key={line.id}
+                  className="flex items-baseline gap-3 text-body"
+                >
+                  <span className="shrink-0 tabular-nums font-semibold text-white/70 min-w-[2ch] text-right">
+                    {line.quantity}×
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <span className="text-white">{line.name}</span>
+                    <ItemStatusBadge status={line.status} />
+                    {line.selections.length > 0 ? (
+                      <span className="block text-caption text-white/60 mt-0.5">
+                        {line.selections.map((s) => s.label).join(" · ")}
+                      </span>
+                    ) : null}
+                  </div>
+                  <span className="shrink-0 tabular-nums text-white/85">
+                    {totalLei(line.lineTotalBani)} lei
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+
+      <footer className="px-4 py-3.5 border-t border-white/10 flex flex-col gap-1.5 text-caption">
+        <BillRow label="Subtotal" value={`${totalLei(bill.subtotalBani)} lei`} />
+        <BillRow label="TVA" value={`${totalLei(bill.taxBani)} lei`} />
+        {bill.serviceChargeBani > 0 ? (
+          <BillRow
+            label="Service"
+            value={`${totalLei(bill.serviceChargeBani)} lei`}
+          />
+        ) : null}
+        <div className="flex items-baseline justify-between pt-2.5 mt-1.5 border-t border-white/10">
+          <span className="text-body font-semibold text-white">Total</span>
+          <span className="text-body font-semibold tabular-nums text-white">
+            {totalLei(bill.totalBani)} lei
+          </span>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+function BillRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-baseline justify-between text-white/70 tabular-nums">
+      <span>{label}</span>
+      <span>{value}</span>
+    </div>
+  );
+}
+
+// Per-line lifecycle badge in the bill detail panel. Served items get no
+// badge so the common case stays visually clean — the presence of a
+// badge is the "still owed to the table" signal that pairs with the
+// disabled settle button.
+function ItemStatusBadge({ status }: { status: string }) {
+  if (status === "served" || status === "cancelled") return null;
+  const map: Record<string, { label: string; cls: string }> = {
+    pending: {
+      label: "în pregătire",
+      cls: "bg-[#f6c453]/15 text-[#f6c453]",
+    },
+    preparing: {
+      label: "în pregătire",
+      cls: "bg-[#f6c453]/15 text-[#f6c453]",
+    },
+    ready: {
+      label: "de ridicat",
+      cls: "bg-[#7dd3fc]/15 text-[#7dd3fc]",
+    },
+  };
+  const entry = map[status];
+  if (!entry) return null;
+  return (
+    <span
+      className={`ml-2 align-middle text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded-sm ${entry.cls}`}
+    >
+      {entry.label}
+    </span>
+  );
+}
+
+function OrderStatusPill({ status }: { status: string }) {
+  // Map DB statuses to short Romanian labels + a subtle tonal pill.
+  // Unknown statuses fall through to a neutral grey pill so the panel
+  // never crashes if a new enum value lands.
+  const map: Record<string, { label: string; cls: string }> = {
+    pending_payment: {
+      label: "în așteptare",
+      cls: "bg-white/10 text-white/70",
+    },
+    paid: { label: "plătită", cls: "bg-[#1f7a3a]/25 text-[#9ce0b3]" },
+    preparing: {
+      label: "se pregătește",
+      cls: "bg-[#f6c453]/15 text-[#f6c453]",
+    },
+    ready: { label: "gata", cls: "bg-[#7dd3fc]/15 text-[#7dd3fc]" },
+    served: { label: "servit", cls: "bg-[#1f7a3a]/25 text-[#9ce0b3]" },
+  };
+  const entry = map[status] ?? {
+    label: status,
+    cls: "bg-white/10 text-white/60",
+  };
+  return (
+    <span
+      className={`text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded-sm ${entry.cls}`}
+    >
+      {entry.label}
+    </span>
+  );
+}
+
+function formatOrderTime(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat("ro-RO", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(iso));
+  } catch {
+    return "";
+  }
 }

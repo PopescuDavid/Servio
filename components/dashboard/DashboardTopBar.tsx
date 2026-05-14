@@ -4,6 +4,7 @@ import {
   getCurrentUser,
   getMyMemberships,
 } from "@/lib/auth/current";
+import { createClient } from "@/lib/supabase/server";
 
 // Server component — fetches the auth + membership context once per
 // request and hands a fully-resolved nav model to the interactive
@@ -19,6 +20,23 @@ export async function DashboardTopBar() {
   ]);
 
   const role = active?.role;
+
+  // Per-restaurant config: when the owner has flagged "no dedicated
+  // bartender" the bar workflow lives on the floor view (waiter handles
+  // drinks). The Bar tab is hidden entirely in that case so nobody —
+  // including owner/manager — lands on a page that doesn't reflect how
+  // this restaurant actually operates. Default to `true` so a missing
+  // row (RLS-hidden, fresh insert) never accidentally hides the tab.
+  let hasBarStaff = true;
+  if (active) {
+    const supabase = createClient();
+    const { data: rest } = await supabase
+      .from("restaurants")
+      .select("has_bar_staff")
+      .eq("id", active.restaurant_id)
+      .maybeSingle();
+    hasBarStaff = rest?.has_bar_staff ?? true;
+  }
 
   // Ordered: home/summary → operations (most-used) → config → admin.
   // Each role only sees the surfaces it can act on.
@@ -36,14 +54,21 @@ export async function DashboardTopBar() {
       icon: "kitchen",
     });
   }
-  if (role === "owner" || role === "manager" || role === "bar") {
+  if (
+    hasBarStaff &&
+    (role === "owner" || role === "manager" || role === "bar")
+  ) {
     navItems.push({ href: "/dashboard/bar", label: "Bar", icon: "bar" });
   }
   if (role === "owner" || role === "manager") {
     navItems.push({ href: "/dashboard/menu", label: "Meniu", icon: "menu" });
   }
   if (role === "owner") {
-    navItems.push({ href: "/dashboard/team", label: "Echipă", icon: "team" });
+    navItems.push({
+      href: "/dashboard/settings",
+      label: "Setări",
+      icon: "settings",
+    });
   }
 
   return (

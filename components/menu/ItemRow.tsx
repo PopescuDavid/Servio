@@ -1,13 +1,15 @@
 "use client";
 
-// Compact menu row — same layout on every breakpoint. 80px thumbnail (real
-// image if present, gradient fallback otherwise), name + optional inline
-// tag, 2-line description, price, and either a "+" button or an inline
-// `−  N  +` stepper depending on whether the item is already in the cart.
+// Refined menu row — large image, name + optional tag pill, 2-line
+// description, dietary icons inferred from tag/allergens, price + portion,
+// and either a "+" button or an inline `−  N  +` stepper depending on
+// whether the item is already in the cart.
+//
 // Tapping the row body opens the configurator; tapping +/− manipulates the
 // cart directly without opening anything.
 
-import { Plus, Minus } from "lucide-react";
+import { Plus, Minus, Leaf, Sprout, WheatOff, MilkOff } from "lucide-react";
+import type { ComponentType, SVGProps } from "react";
 import type { Item } from "@/lib/menu/types";
 import { formatPortion } from "@/lib/menu/format";
 import { useCart } from "./CartProvider";
@@ -51,13 +53,47 @@ export function defaultSelectionsFor(item: Item) {
   return { selections: out, unitPriceBani: item.priceBani + priceDelta };
 }
 
+// Lightweight dietary signal derived from tag + allergens. Visual only —
+// the source of truth is the same as DietaryFilters.tsx.
+type Diet = {
+  Icon: ComponentType<SVGProps<SVGSVGElement>>;
+  label: string;
+  tone: "veg" | "vegan" | "gf" | "df";
+};
+
+function dietsFor(item: Item): Diet[] {
+  const out: Diet[] = [];
+  const tag = item.tag ?? "";
+  if (/vegan/i.test(tag)) {
+    out.push({ Icon: Sprout, label: "Vegan", tone: "vegan" });
+  } else if (/vegetarian/i.test(tag)) {
+    out.push({ Icon: Leaf, label: "Vegetarian", tone: "veg" });
+  }
+  if (!item.allergens.includes("gluten")) {
+    out.push({ Icon: WheatOff, label: "GF", tone: "gf" });
+  }
+  if (!item.allergens.includes("dairy")) {
+    out.push({ Icon: MilkOff, label: "DF", tone: "df" });
+  }
+  // Cap so the row never overflows on items with empty allergen lists.
+  return out.slice(0, 3);
+}
+
+const DIET_BADGE: Record<Diet["tone"], string> = {
+  veg: "bg-emerald-50 text-emerald-700",
+  vegan: "bg-emerald-100 text-emerald-800",
+  gf: "bg-amber-50 text-amber-800",
+  df: "bg-sky-50 text-sky-800",
+};
+
 export function ItemRow({ item, onOpen }: Props) {
   const { addOne, items, setQuantity } = useCart();
   const { t, locale, formatPrice } = useLocale();
 
   const defaults = defaultSelectionsFor(item);
   const quickAddable =
-    defaults !== null && item.options.every((g) => g.kind !== "multi" || !g.isRequired);
+    defaults !== null &&
+    item.options.every((g) => g.kind !== "multi" || !g.isRequired);
 
   // For the stepper, find the current default-selection line if any. Items
   // with non-default selections still get the "+" button (tap to configure).
@@ -102,11 +138,13 @@ export function ItemRow({ item, onOpen }: Props) {
     locale
   );
 
+  const diets = dietsFor(item);
+
   return (
-    <div className="flex items-stretch gap-3 sm:gap-4 py-3 sm:py-4">
+    <div className="group relative flex items-stretch gap-4 py-4 sm:py-5 sm:px-3 sm:-mx-3 sm:rounded-lg sm:transition-colors sm:hover:bg-pearl">
       <button
         onClick={() => onOpen(item)}
-        className="shrink-0 w-20 h-20 sm:w-24 sm:h-24 rounded-md overflow-hidden relative"
+        className="shrink-0 w-24 h-24 sm:w-28 sm:h-28 rounded-lg overflow-hidden relative shadow-card group-hover:shadow-lift transition-shadow"
         aria-label={item.name}
         style={
           item.imageUrl
@@ -117,18 +155,21 @@ export function ItemRow({ item, onOpen }: Props) {
         }
       >
         {item.imageUrl ? (
-          // Plain img tag — next/image needs a remote-host allow-list in
-          // next.config.mjs; that lands with the photo-upload spec.
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={item.imageUrl}
             alt=""
-            className="w-full h-full object-cover"
+            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
             loading="lazy"
           />
-        ) : null}
+        ) : (
+          <div className="absolute inset-0 flex items-center justify-center text-white/80 font-serif text-2xl"
+               style={{ fontVariationSettings: "'opsz' 144", fontWeight: 500 }}>
+            {item.name.charAt(0).toUpperCase()}
+          </div>
+        )}
         {totalForItem > 0 ? (
-          <span className="absolute top-1 left-1 bg-action text-white text-[10px] font-semibold rounded-full min-w-[18px] h-[18px] px-1 flex items-center justify-center">
+          <span className="absolute top-1.5 left-1.5 bg-ink text-white text-[11px] font-semibold rounded-full min-w-[20px] h-5 px-1.5 flex items-center justify-center shadow-md">
             {totalForItem}
           </span>
         ) : null}
@@ -138,22 +179,44 @@ export function ItemRow({ item, onOpen }: Props) {
         onClick={() => onOpen(item)}
         className="flex-1 min-w-0 text-left flex flex-col"
       >
-        <div className="flex items-baseline gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           <span className="text-body font-semibold text-ink leading-tight">
             {item.name}
           </span>
           {item.tag ? (
-            <span className="text-[11px] uppercase tracking-[0.04em] text-ink-muted">
+            <span className="text-[10px] uppercase tracking-[0.08em] font-semibold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded">
               {item.tag}
             </span>
           ) : null}
         </div>
+
         {item.description ? (
-          <span className="text-caption text-ink-muted mt-1 line-clamp-2">
+          <span className="text-caption text-ink-muted mt-1 line-clamp-2 leading-snug">
             {item.description}
           </span>
         ) : null}
-        <span className="text-body text-ink mt-1 flex items-baseline gap-2">
+
+        {diets.length > 0 ? (
+          <div className="mt-2 flex items-center gap-1.5 flex-wrap">
+            {diets.map((d, i) => {
+              const Icon = d.Icon;
+              return (
+                <span
+                  key={i}
+                  className={
+                    "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[6px] text-[10px] font-medium " +
+                    DIET_BADGE[d.tone]
+                  }
+                >
+                  <Icon width={11} height={11} strokeWidth={2} />
+                  {d.label}
+                </span>
+              );
+            })}
+          </div>
+        ) : null}
+
+        <span className="text-body text-ink mt-2 flex items-baseline gap-2 font-semibold">
           <span>{formatPrice(item.priceBani)}</span>
           {portion ? (
             <span className="text-caption text-ink-muted font-normal">
@@ -176,9 +239,9 @@ export function ItemRow({ item, onOpen }: Props) {
           <button
             onClick={handleAdd}
             aria-label={t("add_to_order")}
-            className="w-9 h-9 rounded-full bg-action text-white flex items-center justify-center"
+            className="w-10 h-10 rounded-full bg-ink text-white flex items-center justify-center hover:bg-ink-80 transition-colors shadow-[0_4px_14px_-4px_rgba(0,0,0,0.35)]"
           >
-            <Plus size={18} strokeWidth={2} />
+            <Plus size={18} strokeWidth={2.25} />
           </button>
         )}
       </div>
@@ -208,23 +271,23 @@ function Stepper({
   tIncrease: string;
 }) {
   return (
-    <div className="flex items-center bg-parchment rounded-pill h-9 px-1 gap-1">
+    <div className="flex items-center bg-ink text-white rounded-pill h-10 px-1 gap-0.5 shadow-[0_4px_14px_-4px_rgba(0,0,0,0.35)]">
       <button
         aria-label={tDecrease}
         onClick={onMinus}
-        className="w-7 h-7 rounded-full hover:bg-canvas flex items-center justify-center text-ink"
+        className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center"
       >
-        <Minus size={16} strokeWidth={2} />
+        <Minus size={16} strokeWidth={2.25} />
       </button>
-      <span className="text-body font-semibold text-ink min-w-[20px] text-center">
+      <span className="text-caption font-semibold min-w-[20px] text-center">
         {value}
       </span>
       <button
         aria-label={tIncrease}
         onClick={onPlus}
-        className="w-7 h-7 rounded-full hover:bg-canvas flex items-center justify-center text-ink"
+        className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center"
       >
-        <Plus size={16} strokeWidth={2} />
+        <Plus size={16} strokeWidth={2.25} />
       </button>
     </div>
   );

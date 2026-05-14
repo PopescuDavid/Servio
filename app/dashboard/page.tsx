@@ -2,22 +2,32 @@ import { redirect } from "next/navigation";
 
 import { KPICard } from "@/components/dashboard/KPICard";
 import { SalesChart } from "@/components/dashboard/SalesChart";
+import { HourlyChart } from "@/components/dashboard/HourlyChart";
 import { ItemRankList } from "@/components/dashboard/ItemRankList";
+import { DashboardRealtimeRefresher } from "@/components/dashboard/DashboardRealtimeRefresher";
 import {
   getActiveMembership,
   getCurrentUser,
 } from "@/lib/auth/current";
 import {
   getDailyRevenue,
+  getHourlyDistribution,
   getKpis,
   getTopBottomItems,
+  parseRangeDays,
 } from "@/lib/dashboard/analytics";
 import { createClient } from "@/lib/supabase/server";
 
 // Fresh on every navigation — KPIs are cheap and we want them current.
 export const dynamic = "force-dynamic";
 
-export default async function DashboardHome() {
+type SearchParams = { days?: string };
+
+export default async function DashboardHome({
+  searchParams,
+}: {
+  searchParams: SearchParams;
+}) {
   const [user, active] = await Promise.all([
     getCurrentUser(),
     getActiveMembership(),
@@ -45,14 +55,22 @@ export default async function DashboardHome() {
   const locale = rest?.locale ?? "ro-RO";
   const tz = rest?.timezone ?? "Europe/Bucharest";
 
-  const [kpis, daily, ranks] = await Promise.all([
+  // The sales chart + peak-hours chart both follow the same window. The
+  // top/bottom-seller lists stay on the longer 30-day baseline since
+  // weekly swings would make their rankings too volatile to act on.
+  const days = parseRangeDays(searchParams.days);
+
+  const [kpis, daily, hourly, ranks] = await Promise.all([
     getKpis(active.restaurant_id, tz),
-    getDailyRevenue(active.restaurant_id, tz, 14),
+    getDailyRevenue(active.restaurant_id, tz, days),
+    getHourlyDistribution(active.restaurant_id, tz, days),
     getTopBottomItems(active.restaurant_id, 30, 5),
   ]);
 
   return (
     <div className="flex flex-col gap-8">
+      <DashboardRealtimeRefresher restaurantId={active.restaurant_id} />
+
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-caption text-ink-muted uppercase tracking-wider">
@@ -89,7 +107,19 @@ export default async function DashboardHome() {
         />
       </section>
 
-      <SalesChart points={daily} currency={currency} locale={locale} />
+      <SalesChart
+        points={daily}
+        days={days}
+        currency={currency}
+        locale={locale}
+      />
+
+      <HourlyChart
+        points={hourly}
+        days={days}
+        currency={currency}
+        locale={locale}
+      />
 
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <ItemRankList

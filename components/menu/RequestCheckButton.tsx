@@ -10,7 +10,7 @@
 // the notification, so they walk to the table already knowing the bill.
 
 import { useState, useTransition } from "react";
-import { Receipt, X } from "lucide-react";
+import { X } from "lucide-react";
 
 import { requestCheck } from "@/lib/staff/actions";
 import type { SessionBill } from "@/lib/orders/session-bill";
@@ -101,12 +101,10 @@ export function RequestCheckButton({
           setOpen(true);
           setStatus({ kind: "idle" });
         }}
-        className="inline-flex items-center gap-1.5 h-9 px-3 rounded-pill bg-ink text-white text-caption font-medium hover:bg-ink/90"
+        className="inline-flex items-center justify-center h-10 px-5 rounded-pill bg-ink text-white text-caption font-semibold tracking-[-0.005em] hover:bg-ink-80 transition-colors shadow-[0_6px_18px_-6px_rgba(0,0,0,0.35)]"
         aria-label="Cere nota"
       >
-        <Receipt size={15} strokeWidth={1.75} />
-        <span className="hidden sm:inline">Cere nota</span>
-        <span className="sm:hidden">Nota</span>
+        Cere nota
       </button>
 
       {open ? (
@@ -245,7 +243,7 @@ export function RequestCheckButton({
             type="button"
             disabled={status.kind === "sending" || !hasOrders}
             onClick={submit}
-            className="mt-5 w-full h-12 rounded-pill bg-action text-white text-body font-medium disabled:opacity-60 disabled:cursor-not-allowed"
+            className="mt-5 w-full h-12 rounded-pill bg-ink text-white text-body font-semibold tracking-[-0.005em] shadow-[0_8px_22px_-8px_rgba(0,0,0,0.4)] hover:bg-ink-80 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {status.kind === "sending"
               ? "Se trimite…"
@@ -257,7 +255,7 @@ export function RequestCheckButton({
           </button>
 
           {status.kind === "success" ? (
-            <p className="mt-3 text-caption text-action text-center">
+            <p className="mt-3 text-caption text-ink text-center">
               {status.message}
             </p>
           ) : null}
@@ -304,14 +302,14 @@ function Sheet({
   onClose: () => void;
 }) {
   return (
-    <div className="fixed inset-0 z-[2000] flex items-end sm:items-center justify-center">
+    <div className="fixed inset-0 z-[2000] flex items-center justify-center p-4 sm:p-6">
       <button
         type="button"
         onClick={onClose}
         aria-label="Închide"
-        className="absolute inset-0 bg-black/40"
+        className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
       />
-      <div className="relative bg-canvas w-full sm:max-w-md rounded-t-lg sm:rounded-lg p-5 sm:p-6 shadow-product">
+      <div className="relative bg-canvas w-full max-w-md rounded-lg p-5 sm:p-6 shadow-product max-h-[88vh] overflow-y-auto">
         {children}
       </div>
     </div>

@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Fraunces:opsz,wght,SOFT@9..144,400;9..144,500;9..144,600;9..144,700&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -6,13 +6,15 @@
 
 /* ============================================================
    SMART RESTAURANT MENU — Design Tokens
-   Ported from .design-pkg/.../colors_and_type.css
    SF Pro is Apple-proprietary; Inter is the open substitute.
    On Apple devices, system-ui resolves to real SF Pro.
+   Fraunces is an editorial serif used for restaurant-grade
+   display titles (hero name, category headings).
    ============================================================ */
 :root {
   --font-display: 'SF Pro Display', system-ui, -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
   --font-body:    'SF Pro Text',    system-ui, -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
+  --font-serif:   'Fraunces', 'Cormorant Garamond', 'Georgia', 'Times New Roman', serif;
 
   /* Brand & accent — single accent only */
   --color-action:          #0066cc;
@@ -23,6 +25,8 @@
   --color-canvas:     #ffffff;
   --color-parchment:  #f5f5f7;
   --color-pearl:      #fafafc;
+  --color-cream:      #f9f5ee;
+  --color-cream-deep: #ede4d3;
   --color-tile-1:     #272729;
   --color-tile-2:     #2a2a2c;
   --color-tile-3:     #252527;
@@ -39,8 +43,10 @@
   --color-divider:  #f0f0f0;
   --color-hairline: #e0e0e0;
 
-  /* Single system shadow — product imagery only */
+  /* Shadows */
   --shadow-product: rgba(0, 0, 0, 0.22) 3px 5px 30px 0px;
+  --shadow-lift:    0 1px 2px rgba(0,0,0,0.04), 0 8px 24px -8px rgba(20,16,12,0.18);
+  --shadow-card:    0 1px 2px rgba(0,0,0,0.04), 0 1px 3px rgba(20,16,12,0.06);
 
   /* Frosted glass */
   --backdrop-frosted: saturate(180%) blur(20px);

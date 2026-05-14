@@ -248,12 +248,15 @@ function TicketCard({
   const elapsedLabel =
     nowMs === null ? " " : `${mm}:${ss.toString().padStart(2, "0")}`;
 
-  const tone =
-    elapsed >= 12 * 60
-      ? "border-[#b8331d] bg-[#fff1ec]"
-      : elapsed >= 8 * 60
-        ? "border-[#d99100] bg-[#fff7e3]"
-        : "border-hairline bg-white";
+  // Urgent threshold mirrors the waiter card: the same animation +
+  // tonal red so kitchen and floor read consistently when a ticket goes
+  // stale.
+  const isUrgent = elapsed >= 12 * 60;
+  const tone = isUrgent
+    ? "border-[#b8331d] bg-[#fff1ec] animate-pulse-soft"
+    : elapsed >= 8 * 60
+      ? "border-[#d99100] bg-[#fff7e3]"
+      : "border-hairline bg-white";
 
   const timeColor =
     elapsed >= 12 * 60
@@ -301,8 +304,13 @@ function TicketCard({
 
       <ul className="px-4 py-3 flex flex-col gap-2.5">
         {lines.map((l) => (
-          <li key={l.id} className="flex items-start gap-3">
-            <span className="shrink-0 text-lead font-display font-semibold tabular-nums text-ink min-w-[2ch]">
+          // items-baseline aligns the "1×" text baseline with the first
+          // line of the name. The qty is rendered at text-lead (28px) and
+          // the name at text-body (17px); without baseline alignment the
+          // qty's taller line-box pushes it above the name. The selections
+          // sub-line below the name stays naturally indented under it.
+          <li key={l.id} className="flex items-baseline gap-3">
+            <span className="shrink-0 text-lead font-display font-semibold tabular-nums text-ink min-w-[2ch] leading-none">
               {l.quantity}×
             </span>
             <div className="flex-1 min-w-0">

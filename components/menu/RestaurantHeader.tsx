@@ -1,10 +1,13 @@
 "use client";
 
-// Sticky compact top bar for the diner menu. Brand mark on the left, search
-// toggle on the right. The diner is already seated and the table is encoded
-// in the URL/session, so we don't print the table code here — it's dashboard
-// chrome, not diner chrome.
+// Minimal sticky top bar for the diner menu. The bar is intentionally
+// quiet — restaurant name on the left in a refined weight, a subtle search
+// glyph in the middle-right, and the only thing that stands out: the
+// "Cere nota" button rendered through `rightSlot`. Most diners never tap
+// anything else up here, so the bar earns its space by staying out of the
+// way until they need it.
 
+import { useEffect, useState } from "react";
 import { Search, X } from "lucide-react";
 import { useLocale } from "./LocaleProvider";
 
@@ -12,8 +15,6 @@ type Props = {
   brandMark: string;
   searchOpen: boolean;
   onToggleSearch: () => void;
-  // Right-of-search slot for action buttons (e.g. "Cere nota"). Keeps the
-  // header generic — the diner page composes whatever it wants here.
   rightSlot?: React.ReactNode;
 };
 
@@ -24,16 +25,52 @@ export function RestaurantHeader({
   rightSlot,
 }: Props) {
   const { t } = useLocale();
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 12);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
   return (
-    <header className="sticky top-0 inset-x-0 z-[1000] h-14 bg-canvas border-b border-hairline flex items-center px-4 sm:px-6 gap-3">
-      <div className="font-display font-semibold text-[17px] tracking-[-0.02em] text-ink truncate">
+    <header
+      className="sticky top-0 inset-x-0 z-[1000] h-16 flex items-center px-4 sm:px-6 gap-3 transition-[border,box-shadow] duration-200"
+      style={{
+        background: "rgba(255,255,255,0.82)",
+        backdropFilter: "saturate(180%) blur(20px)",
+        WebkitBackdropFilter: "saturate(180%) blur(20px)",
+        borderBottom: scrolled
+          ? "1px solid rgba(0,0,0,0.06)"
+          : "1px solid transparent",
+        boxShadow: scrolled
+          ? "0 6px 24px -16px rgba(0,0,0,0.18)"
+          : "none",
+      }}
+    >
+      <div
+        className="font-serif text-ink tracking-[-0.01em] truncate"
+        style={{
+          fontSize: "19px",
+          lineHeight: 1.1,
+          fontVariationSettings: "'opsz' 144",
+          fontWeight: 500,
+        }}
+      >
         {brandMark}
       </div>
+
       <div className="ml-auto flex items-center gap-2">
         <button
           aria-label={searchOpen ? t("close") : t("open_search")}
           onClick={onToggleSearch}
-          className="rounded-full w-9 h-9 flex items-center justify-center text-ink hover:bg-parchment"
+          className={
+            "rounded-full w-9 h-9 flex items-center justify-center transition-colors " +
+            (searchOpen
+              ? "bg-ink/[0.06] text-ink"
+              : "text-ink-muted hover:text-ink hover:bg-ink/[0.04]")
+          }
         >
           {searchOpen ? (
             <X size={18} strokeWidth={1.75} />

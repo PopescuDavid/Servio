@@ -26,6 +26,7 @@ import { RestaurantFooter } from "@/components/menu/RestaurantFooter";
 import { AcceptingOrdersBanner } from "@/components/menu/AcceptingOrdersBanner";
 import { MenuRealtimeRefresher } from "@/components/menu/MenuRealtimeRefresher";
 import { RequestCheckButton } from "@/components/menu/RequestCheckButton";
+import { HeroCover } from "@/components/menu/HeroCover";
 import { useCart } from "@/components/menu/CartProvider";
 import { placeOrder } from "@/lib/orders/place";
 import { useRouter } from "next/navigation";
@@ -157,6 +158,12 @@ function Inner({
           can still scroll past it; the chip rail + header remain sticky. */}
       {orderingDisabled ? <AcceptingOrdersBanner /> : null}
 
+      <HeroCover
+        restaurantName={restaurant.name}
+        brandMark={restaurant.brandMark}
+        tableCode={tableCode}
+      />
+
       <RestaurantHeader
         brandMark={restaurant.brandMark}
         searchOpen={searchOpen}
@@ -193,10 +200,11 @@ function Inner({
       <DietaryFilters
         active={filters}
         onToggle={toggleFilter}
+        onClear={() => setFilters([])}
         allItems={allItems}
       />
 
-      <main className="max-w-grid mx-auto px-4 sm:px-6 pb-32">
+      <main className="max-w-grid mx-auto px-4 sm:px-8 pb-36 pt-2 sm:pt-4">
         {restaurant.categories.length === 0 ? (
           <EmptyMenu />
         ) : totalVisible === 0 ? (
@@ -208,29 +216,24 @@ function Inner({
             }}
           />
         ) : (
-          filteredCategories.map((cat) =>
+          filteredCategories.map((cat, catIdx) =>
             cat.items.length === 0 ? null : (
               <section
                 key={cat.id}
                 id={sectionIdFor(cat.id)}
-                style={{ scrollMarginTop: "120px" }}
-                className="pt-6 sm:pt-8"
+                style={{ scrollMarginTop: "136px" }}
+                className="pt-10 sm:pt-14 first:pt-6 sm:first:pt-10"
               >
-                <div className="mb-1">
-                  <h2 className="text-display-md text-ink font-semibold">
-                    {cat.name}
-                  </h2>
-                  {cat.tagline ? (
-                    <p className="text-caption text-ink-muted mt-0.5">
-                      {cat.tagline}
-                    </p>
-                  ) : null}
-                </div>
-                <ul className="divide-y divide-hairline sm:grid sm:grid-cols-2 sm:divide-y-0 sm:gap-x-8">
+                <SectionHeader
+                  index={catIdx + 1}
+                  name={cat.name}
+                  tagline={cat.tagline}
+                />
+                <ul className="mt-4 sm:mt-6 divide-y divide-hairline/60 sm:grid sm:grid-cols-2 sm:divide-y-0 sm:gap-x-10 sm:gap-y-2">
                   {cat.items.map((item) => (
                     <li
                       key={item.id}
-                      className="sm:border-b sm:border-hairline last:sm:border-b-0"
+                      className="sm:border-b sm:border-hairline/60 last:sm:border-b-0"
                     >
                       <ItemRow item={item} onOpen={openConfigurator} />
                     </li>
@@ -361,6 +364,47 @@ function OrderPlacement({
   );
 }
 
+function SectionHeader({
+  index,
+  name,
+  tagline,
+}: {
+  index: number;
+  name: string;
+  tagline: string;
+}) {
+  const { t } = useLocale();
+  const num = String(index).padStart(2, "0");
+  return (
+    <header className="flex flex-col items-start gap-2">
+      <div className="flex items-center gap-3 text-[11px] uppercase tracking-[0.28em] text-ink-muted/85 font-medium">
+        <span className="tabular-nums">{num}</span>
+        <span className="h-px w-8 bg-ink/15" />
+        <span>{t("section_eyebrow")}</span>
+      </div>
+      <h2
+        className="font-serif text-ink leading-[1.04] tracking-[-0.015em]"
+        style={{
+          fontSize: "clamp(28px, 5vw, 40px)",
+          fontVariationSettings: "'opsz' 144, 'SOFT' 50",
+          fontWeight: 500,
+        }}
+      >
+        {name}
+      </h2>
+      {tagline ? (
+        <p className="text-body text-ink-muted italic max-w-prose">
+          {tagline}
+        </p>
+      ) : null}
+      <div
+        aria-hidden
+        className="mt-1 h-px w-full bg-gradient-to-r from-ink/20 via-ink/8 to-transparent"
+      />
+    </header>
+  );
+}
+
 function EmptyMenu() {
   const { t } = useLocale();
   return (
@@ -373,11 +417,22 @@ function EmptyMenu() {
 function EmptyResults({ onClear }: { onClear: () => void }) {
   const { t } = useLocale();
   return (
-    <div className="py-24 px-6 text-center text-ink-muted flex flex-col items-center gap-3">
-      <span>{t("empty_results")}</span>
+    <div className="py-24 px-6 text-center flex flex-col items-center gap-4">
+      <div
+        className="font-serif text-ink/40 leading-none"
+        style={{ fontSize: "64px", fontVariationSettings: "'opsz' 144" }}
+      >
+        ·
+      </div>
+      <span className="text-body text-ink font-medium">
+        {t("empty_results")}
+      </span>
+      <span className="text-caption text-ink-muted max-w-xs">
+        {t("no_results_hint")}
+      </span>
       <button
         onClick={onClear}
-        className="text-action text-body hover:underline"
+        className="mt-2 inline-flex items-center gap-1.5 text-caption font-medium px-4 py-2 rounded-pill bg-ink text-canvas hover:bg-ink-80 transition-colors"
       >
         {t("reset_filters")}
       </button>

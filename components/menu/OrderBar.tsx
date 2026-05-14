@@ -147,11 +147,13 @@ export function OrderBar({
       ) : null}
 
       <div
-        className="fixed bottom-0 inset-x-0 z-[1500] border-t border-black/[0.08]"
+        className="fixed bottom-0 inset-x-0 z-[1500]"
         style={{
-          background: "rgba(245,245,247,0.92)",
-          backdropFilter: "saturate(180%) blur(20px)",
-          WebkitBackdropFilter: "saturate(180%) blur(20px)",
+          background: "rgba(255,255,255,0.85)",
+          backdropFilter: "saturate(180%) blur(24px)",
+          WebkitBackdropFilter: "saturate(180%) blur(24px)",
+          borderTop: "1px solid rgba(0,0,0,0.06)",
+          boxShadow: "0 -8px 32px -16px rgba(0,0,0,0.22)",
         }}
       >
         {belowMin ? (
@@ -172,24 +174,38 @@ export function OrderBar({
         <div className="h-bar max-w-grid mx-auto flex items-center justify-between px-4 sm:px-6 gap-4">
           <button
             onClick={() => setExpanded((x) => !x)}
-            className="text-body text-ink flex items-center gap-2"
+            className="text-body text-ink flex items-center gap-2 group"
           >
-            <span>
-              {t("item", { n: items.reduce((a, x) => a + x.quantity, 0) })}
-              {" · "}
-              <strong className="font-semibold">{formatPrice(grandTotal)}</strong>
+            <span className="relative flex items-center justify-center w-9 h-9 rounded-full bg-ink text-white text-caption font-semibold shadow-[0_4px_12px_-4px_rgba(0,0,0,0.35)]">
+              {items.reduce((a, x) => a + x.quantity, 0)}
+            </span>
+            <span className="flex flex-col items-start leading-tight">
+              <span className="text-[11px] uppercase tracking-[0.16em] text-ink-muted font-medium">
+                {t("your_order")}
+              </span>
+              <strong className="font-semibold text-ink">
+                {formatPrice(grandTotal)}
+              </strong>
             </span>
             {expanded ? (
-              <ChevronDown size={14} strokeWidth={1.75} className="text-ink-muted" />
+              <ChevronDown
+                size={14}
+                strokeWidth={1.75}
+                className="text-ink-muted ml-1"
+              />
             ) : (
-              <ChevronUp size={14} strokeWidth={1.75} className="text-ink-muted" />
+              <ChevronUp
+                size={14}
+                strokeWidth={1.75}
+                className="text-ink-muted ml-1"
+              />
             )}
           </button>
           <button
             disabled={placeDisabled || placing}
             onClick={onPlace}
             aria-busy={placing}
-            className="bg-action text-white rounded-pill px-[22px] py-[11px] text-body disabled:opacity-50 disabled:cursor-not-allowed"
+            className="bg-ink text-white rounded-pill px-6 py-3 text-body font-semibold tracking-[-0.005em] shadow-[0_8px_22px_-8px_rgba(0,0,0,0.4)] hover:bg-ink-80 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {placing ? "Se trimite…" : t("place_order")}
           </button>

@@ -1,11 +1,17 @@
 "use client";
 
-// Small chip row of dietary filters. Multi-select with OR semantics — if
-// the diner has selected "Vegetarian" + "Fără gluten" they see items that
-// match EITHER. Each chip is only shown if at least one item in the menu
-// matches; chips with zero matches under the current other filters/search
-// fade.
+// Always-visible filter rail under the category chips. Multi-select dietary
+// filters with OR semantics — diners selecting "Vegetarian" + "Fără gluten"
+// see items that match EITHER. Each chip is only rendered if at least one
+// item in the menu matches; we also show a one-tap "Resetează" pill when
+// any filter is active.
+//
+// Chips carry small inline icons so the row reads at a glance without
+// requiring the diner to parse Romanian. Icons stay neutral when inactive
+// and adopt the foreground when active.
 
+import { Leaf, Sprout, WheatOff, MilkOff, X } from "lucide-react";
+import type { ComponentType, SVGProps } from "react";
 import type { Item } from "@/lib/menu/types";
 import { useLocale } from "./LocaleProvider";
 
@@ -18,11 +24,8 @@ export type DietaryFilter =
 // Predicate per filter — applied per item.
 export const FILTER_PREDICATES: Record<DietaryFilter, (item: Item) => boolean> =
   {
-    // Tag-based: we don't have a structured dietary column yet, so we lean on
-    // the tag the restaurant authored.
     vegetarian: (i) => /vegetarian/i.test(i.tag ?? "") || /vegan/i.test(i.tag ?? ""),
     vegan: (i) => /vegan/i.test(i.tag ?? ""),
-    // Allergen-based.
     gluten_free: (i) => !i.allergens.includes("gluten"),
     dairy_free: (i) => !i.allergens.includes("dairy"),
   };
@@ -30,6 +33,7 @@ export const FILTER_PREDICATES: Record<DietaryFilter, (item: Item) => boolean> =
 type Props = {
   active: DietaryFilter[];
   onToggle: (f: DietaryFilter) => void;
+  onClear?: () => void;
   // All items in the menu (not filtered) — used to hide chips with zero potential matches.
   allItems: Item[];
 };
@@ -41,42 +45,76 @@ const FILTERS: DietaryFilter[] = [
   "dairy_free",
 ];
 
-const LABEL_KEY: Record<DietaryFilter, "filter_vegetarian" | "filter_vegan" | "filter_gluten_free" | "filter_dairy_free"> = {
+const LABEL_KEY: Record<
+  DietaryFilter,
+  "filter_vegetarian" | "filter_vegan" | "filter_gluten_free" | "filter_dairy_free"
+> = {
   vegetarian: "filter_vegetarian",
   vegan: "filter_vegan",
   gluten_free: "filter_gluten_free",
   dairy_free: "filter_dairy_free",
 };
 
-export function DietaryFilters({ active, onToggle, allItems }: Props) {
+const ICON: Record<DietaryFilter, ComponentType<SVGProps<SVGSVGElement>>> = {
+  vegetarian: Leaf,
+  vegan: Sprout,
+  gluten_free: WheatOff,
+  dairy_free: MilkOff,
+};
+
+export function DietaryFilters({ active, onToggle, onClear, allItems }: Props) {
   const { t } = useLocale();
 
   // Only show filters where at least one item would match. Avoids dead chips
   // for restaurants that have nothing gluten-free, for instance.
-  const visible = FILTERS.filter((f) =>
-    allItems.some(FILTER_PREDICATES[f])
-  );
+  const visible = FILTERS.filter((f) => allItems.some(FILTER_PREDICATES[f]));
   if (visible.length === 0) return null;
 
+  const hasActive = active.length > 0;
+
   return (
-    <div className="px-4 sm:px-6 py-3 flex flex-wrap gap-2 border-b border-hairline bg-canvas">
-      {visible.map((f) => {
-        const isActive = active.includes(f);
-        return (
+    <div className="bg-canvas border-b border-hairline/70">
+      <div className="max-w-grid mx-auto px-4 sm:px-6 py-3 flex items-center gap-2 overflow-x-auto"
+           style={{ scrollbarWidth: "none" }}>
+        <span className="text-[11px] uppercase tracking-[0.18em] font-semibold text-ink-muted/80 mr-1 shrink-0">
+          {t("filters")}
+        </span>
+        {visible.map((f) => {
+          const isActive = active.includes(f);
+          const Icon = ICON[f];
+          return (
+            <button
+              key={f}
+              onClick={() => onToggle(f)}
+              aria-pressed={isActive}
+              className={
+                "shrink-0 inline-flex items-center gap-1.5 text-caption px-3 py-1.5 rounded-pill border transition-all duration-150 font-medium " +
+                (isActive
+                  ? "bg-ink text-canvas border-ink shadow-[0_4px_12px_-4px_rgba(0,0,0,0.25)]"
+                  : "text-ink-80 border-hairline bg-canvas hover:border-ink/40 hover:text-ink")
+              }
+            >
+              <Icon
+                width={14}
+                height={14}
+                strokeWidth={1.75}
+                className={isActive ? "opacity-100" : "opacity-70"}
+              />
+              <span>{t(LABEL_KEY[f])}</span>
+            </button>
+          );
+        })}
+
+        {hasActive && onClear ? (
           <button
-            key={f}
-            onClick={() => onToggle(f)}
-            className={
-              "text-caption px-3 py-1.5 rounded-pill border transition-colors " +
-              (isActive
-                ? "bg-ink text-canvas border-ink"
-                : "text-ink border-hairline hover:bg-parchment")
-            }
+            onClick={onClear}
+            className="shrink-0 ml-1 inline-flex items-center gap-1 text-caption px-3 py-1.5 rounded-pill text-ink-muted hover:text-ink hover:bg-parchment"
           >
-            {t(LABEL_KEY[f])}
+            <X size={13} strokeWidth={1.75} />
+            <span>{t("reset_filters")}</span>
           </button>
-        );
-      })}
+        ) : null}
+      </div>
     </div>
   );
 }

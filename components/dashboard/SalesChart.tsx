@@ -4,14 +4,21 @@
 // Renders an area chart plus an x-axis with first / mid / last labels.
 // Empty data (all zeros) shows a flat baseline and an inline "No data yet"
 // hint so the page doesn't read as broken.
+//
+// The card also hosts the days-range selector (right of the title) and a
+// small summary footer with best day + average-per-day — owners glance at
+// the chart shape, then check the numbers without scrolling.
 
 import { formatBani } from "@/lib/menu/format";
-import type { DailyPoint } from "@/lib/dashboard/analytics";
+import type { DailyPoint, RangeDays } from "@/lib/dashboard/analytics";
+import { DaysRangeSelector } from "./DaysRangeSelector";
 
 type Props = {
   points: DailyPoint[];
   currency?: string;
   locale?: string;
+  // Current range — used both for the heading and to highlight the selector.
+  days: RangeDays;
 };
 
 const W = 800;
@@ -24,11 +31,15 @@ export function SalesChart({
   points,
   currency = "ron",
   locale = "ro-RO",
+  days,
 }: Props) {
   if (points.length === 0) {
     return (
-      <div className="bg-canvas border border-hairline rounded-md p-6 text-ink-muted text-caption">
-        Nu există încă date de vânzări.
+      <div className="bg-canvas border border-hairline rounded-md p-6 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-ink-muted text-caption">
+          Nu există încă date de vânzări.
+        </p>
+        <DaysRangeSelector current={days} />
       </div>
     );
   }
@@ -74,9 +85,18 @@ export function SalesChart({
     return [0, mid, points.length - 1];
   })();
 
+  // Summary stats shown under the chart so the owner doesn't have to do
+  // the math themselves. "Average per day" is computed over the whole
+  // window (including zero days) — that's the realistic baseline.
+  const bestDay = isEmpty
+    ? null
+    : points.reduce((best, p) => (p.revenueBani > best.revenueBani ? p : best));
+  const avgPerDay = isEmpty ? 0 : Math.round(totalRevenue / points.length);
+  const activeDays = points.filter((p) => p.revenueBani > 0).length;
+
   return (
     <div className="bg-canvas border border-hairline rounded-md p-5 flex flex-col gap-3">
-      <header className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+      <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div>
           <h3 className="text-tagline font-display font-semibold">
             Vânzări — ultimele {points.length} zile
@@ -84,13 +104,10 @@ export function SalesChart({
           <p className="text-fine text-ink-muted">
             Total: {formatBani(totalRevenue, currency, locale)} ·{" "}
             {totalOrders} comenzi
+            {isEmpty ? " — încă nimic plătit." : ""}
           </p>
         </div>
-        {isEmpty ? (
-          <span className="text-fine text-ink-muted">
-            Încă nu există comenzi plătite.
-          </span>
-        ) : null}
+        <DaysRangeSelector current={days} />
       </header>
 
       <div className="w-full overflow-x-auto">
@@ -161,6 +178,50 @@ export function SalesChart({
           })}
         </svg>
       </div>
+
+      {!isEmpty ? (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-divider">
+          <Stat label="Cea mai bună zi">
+            {bestDay ? (
+              <>
+                {dayLabel(bestDay.day)} ·{" "}
+                <span className="text-ink font-semibold tabular-nums">
+                  {formatBani(bestDay.revenueBani, currency, locale)}
+                </span>
+              </>
+            ) : (
+              "—"
+            )}
+          </Stat>
+          <Stat label="Medie pe zi">
+            <span className="text-ink font-semibold tabular-nums">
+              {formatBani(avgPerDay, currency, locale)}
+            </span>
+          </Stat>
+          <Stat label="Zile cu vânzări">
+            <span className="text-ink font-semibold tabular-nums">
+              {activeDays} / {points.length}
+            </span>
+          </Stat>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Stat({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="text-fine uppercase tracking-wider text-ink-muted">
+        {label}
+      </span>
+      <span className="text-caption text-ink-80">{children}</span>
     </div>
   );
 }
