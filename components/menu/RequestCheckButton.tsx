@@ -9,7 +9,8 @@
 // We send the local cart total along as context — the waiter sees it on
 // the notification, so they walk to the table already knowing the bill.
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 import { requestCheck } from "@/lib/staff/actions";
@@ -118,7 +119,7 @@ export function RequestCheckButton({
               <h3 className="text-tagline font-display font-semibold">
                 Nota mea
               </h3>
-              <p className="text-fine text-ink-muted mt-0.5">
+              <p className="text-caption text-ink-muted mt-1">
                 Masa {tableCode}
                 {hasOrders
                   ? ` · ${orderCount} ${orderCount === 1 ? "comandă" : "comenzi"} · ${itemCount} ${itemCount === 1 ? "articol" : "articole"}`
@@ -146,17 +147,17 @@ export function RequestCheckButton({
             </div>
           ) : (
             <>
-              <div className="mt-4 max-h-[40vh] overflow-y-auto pr-1">
+              <div className="mt-4 max-h-[44vh] overflow-y-auto pr-1">
                 {sessionBill?.orders.map((order, idx) => (
-                  <div key={order.id} className="mb-3 last:mb-0">
-                    <div className="text-caption font-semibold text-ink-80 mb-1">
+                  <div key={order.id} className="mb-4 last:mb-0">
+                    <div className="text-body font-semibold text-ink-80 mb-1.5">
                       Comanda {idx + 1}
                     </div>
-                    <ul className="space-y-1">
+                    <ul className="space-y-2">
                       {order.lines.map((line) => (
                         <li
                           key={line.id}
-                          className="flex justify-between gap-3 text-caption"
+                          className="flex justify-between gap-3 text-body leading-snug"
                         >
                           <span className="flex-1 min-w-0">
                             <span className="text-ink">
@@ -172,7 +173,7 @@ export function RequestCheckButton({
                               </span>
                             ) : null}
                           </span>
-                          <span className="text-ink whitespace-nowrap">
+                          <span className="text-ink whitespace-nowrap tabular-nums">
                             {formatPrice(line.lineTotalBani)}
                           </span>
                         </li>
@@ -182,30 +183,30 @@ export function RequestCheckButton({
                 ))}
               </div>
 
-              <div className="mt-4 pt-3 border-t border-hairline space-y-1 text-caption">
+              <div className="mt-4 pt-3 border-t border-hairline space-y-1.5 text-body">
                 <div className="flex justify-between text-ink-muted">
                   <span>Subtotal (fără TVA)</span>
-                  <span>{formatPrice(sessionBill?.subtotalBani ?? 0)}</span>
+                  <span className="tabular-nums">{formatPrice(sessionBill?.subtotalBani ?? 0)}</span>
                 </div>
                 <div className="flex justify-between text-ink-muted">
                   <span>TVA</span>
-                  <span>{formatPrice(sessionBill?.taxBani ?? 0)}</span>
+                  <span className="tabular-nums">{formatPrice(sessionBill?.taxBani ?? 0)}</span>
                 </div>
                 {(sessionBill?.serviceChargeBani ?? 0) > 0 ? (
                   <div className="flex justify-between text-ink-muted">
                     <span>Service</span>
-                    <span>{formatPrice(sessionBill?.serviceChargeBani ?? 0)}</span>
+                    <span className="tabular-nums">{formatPrice(sessionBill?.serviceChargeBani ?? 0)}</span>
                   </div>
                 ) : null}
-                <div className="flex justify-between text-body text-ink font-semibold pt-1">
+                <div className="flex justify-between text-tagline font-display text-ink font-semibold pt-1">
                   <span>Total</span>
-                  <span>{formatPrice(grandTotal)}</span>
+                  <span className="tabular-nums">{formatPrice(grandTotal)}</span>
                 </div>
               </div>
 
               {acceptsCard || acceptsCash ? (
-                <div className="mt-4">
-                  <p className="text-caption text-ink-80 mb-2">Plătești cu</p>
+                <div className="mt-5">
+                  <p className="text-body text-ink-80 font-medium mb-2">Plătești cu</p>
                   <div className="grid grid-cols-2 gap-2">
                     {acceptsCard ? (
                       <Chip
@@ -225,14 +226,14 @@ export function RequestCheckButton({
                 </div>
               ) : null}
 
-              <div className="mt-4">
-                <label className="text-caption text-ink-80">
+              <div className="mt-5">
+                <label className="text-body text-ink-80 font-medium">
                   Mențiune (opțional)
                   <input
                     value={note}
                     onChange={(e) => setNote(e.target.value.slice(0, 200))}
                     placeholder="ex. „Două facturi separate"
-                    className="w-full mt-1.5 h-11 px-3 bg-canvas border border-hairline rounded-sm text-body placeholder:text-ink-muted focus:outline-none focus:border-action"
+                    className="w-full mt-1.5 h-12 px-3 bg-canvas border border-hairline rounded-sm text-body placeholder:text-ink-muted focus:outline-none focus:border-action"
                   />
                 </label>
               </div>
@@ -301,17 +302,31 @@ function Sheet({
   children: React.ReactNode;
   onClose: () => void;
 }) {
-  return (
+  // RequestCheckButton is rendered inside RestaurantHeader, which uses
+  // `backdrop-filter` for its frosted-glass look. Per the CSS spec, any
+  // element with backdrop-filter becomes the containing block for
+  // `position: fixed` descendants — so without a portal, this sheet
+  // would be clipped to the 64px-tall header strip and only that strip
+  // would darken. Mounting to document.body escapes the header's
+  // containing block and the overlay covers the whole viewport.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+  if (!mounted) return null;
+
+  return createPortal(
     <div className="fixed inset-0 z-[2000] flex items-center justify-center p-4 sm:p-6">
       <button
         type="button"
         onClick={onClose}
         aria-label="Închide"
-        className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
+        className="absolute inset-0 bg-black/65 backdrop-blur-md"
       />
       <div className="relative bg-canvas w-full max-w-md rounded-lg p-5 sm:p-6 shadow-product max-h-[88vh] overflow-y-auto">
         {children}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

@@ -180,18 +180,18 @@ export function ItemRow({ item, onOpen }: Props) {
         className="flex-1 min-w-0 text-left flex flex-col"
       >
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-body font-semibold text-ink leading-tight">
+          <span className="text-[19px] leading-tight font-semibold text-ink">
             {item.name}
           </span>
           {item.tag ? (
-            <span className="text-[10px] uppercase tracking-[0.08em] font-semibold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded">
+            <span className="text-[11px] uppercase tracking-[0.08em] font-semibold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded">
               {item.tag}
             </span>
           ) : null}
         </div>
 
         {item.description ? (
-          <span className="text-caption text-ink-muted mt-1 line-clamp-2 leading-snug">
+          <span className="text-[15px] text-ink-muted mt-1 line-clamp-2 leading-snug">
             {item.description}
           </span>
         ) : null}
@@ -204,11 +204,11 @@ export function ItemRow({ item, onOpen }: Props) {
                 <span
                   key={i}
                   className={
-                    "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[6px] text-[10px] font-medium " +
+                    "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[6px] text-[11px] font-medium " +
                     DIET_BADGE[d.tone]
                   }
                 >
-                  <Icon width={11} height={11} strokeWidth={2} />
+                  <Icon width={12} height={12} strokeWidth={2} />
                   {d.label}
                 </span>
               );
@@ -216,7 +216,7 @@ export function ItemRow({ item, onOpen }: Props) {
           </div>
         ) : null}
 
-        <span className="text-body text-ink mt-2 flex items-baseline gap-2 font-semibold">
+        <span className="text-[19px] text-ink mt-2 flex items-baseline gap-2 font-semibold">
           <span>{formatPrice(item.priceBani)}</span>
           {portion ? (
             <span className="text-caption text-ink-muted font-normal">
@@ -239,7 +239,7 @@ export function ItemRow({ item, onOpen }: Props) {
           <button
             onClick={handleAdd}
             aria-label={t("add_to_order")}
-            className="w-10 h-10 rounded-full bg-ink text-white flex items-center justify-center hover:bg-ink-80 transition-colors shadow-[0_4px_14px_-4px_rgba(0,0,0,0.35)]"
+            className="w-11 h-11 rounded-full bg-ink text-white flex items-center justify-center hover:bg-ink-80 transition-colors shadow-[0_4px_14px_-4px_rgba(0,0,0,0.35)]"
           >
             <Plus size={18} strokeWidth={2.25} />
           </button>
@@ -271,21 +271,21 @@ function Stepper({
   tIncrease: string;
 }) {
   return (
-    <div className="flex items-center bg-ink text-white rounded-pill h-10 px-1 gap-0.5 shadow-[0_4px_14px_-4px_rgba(0,0,0,0.35)]">
+    <div className="flex items-center bg-ink text-white rounded-pill h-11 px-1 gap-0.5 shadow-[0_4px_14px_-4px_rgba(0,0,0,0.35)]">
       <button
         aria-label={tDecrease}
         onClick={onMinus}
-        className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center"
+        className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center"
       >
         <Minus size={16} strokeWidth={2.25} />
       </button>
-      <span className="text-caption font-semibold min-w-[20px] text-center">
+      <span className="text-[15px] font-semibold min-w-[22px] text-center">
         {value}
       </span>
       <button
         aria-label={tIncrease}
         onClick={onPlus}
-        className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center"
+        className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center"
       >
         <Plus size={16} strokeWidth={2.25} />
       </button>

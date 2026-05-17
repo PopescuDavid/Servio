@@ -633,21 +633,6 @@ function NotificationCard({
   const isClaimed = !!n.claimedBy;
   const serveAllowed = isClaimed;
 
-  // Does the card surface any tappable pill IF the waiter were to claim
-  // right now? Used to decide whether to nudge for Preiau.
-  const hasActionableIfClaimed =
-    (ready.kitchen && !kitchenServedEff) ||
-    (ready.bar && !barServedEff) ||
-    (!hasBarStaff &&
-      !ready.bar &&
-      !barClosedLocal &&
-      ready.barInOrder &&
-      !barServedEff);
-  const needsClaimPrompt =
-    (isPlaced || n.type === "order_ready") &&
-    !isClaimed &&
-    hasActionableIfClaimed;
-
   return (
     <article
       className={`rounded-lg p-4 border transition-colors ${
@@ -797,6 +782,22 @@ function NotificationCard({
         </div>
       </div>
 
+      {/* Big primary "Preiau" CTA — appears first on any pending card the
+          waiter hasn't claimed yet. Until they tap it, the station pills
+          below stay hidden so the workflow is unambiguous: claim, then
+          serve. */}
+      {isPending && !n.claimedBy ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={claim}
+          className="mt-3 inline-flex items-center justify-center gap-2 h-14 w-full rounded-lg bg-action text-white text-body font-semibold disabled:opacity-60"
+        >
+          <Hand size={22} strokeWidth={2} />
+          Preiau
+        </button>
+      ) : null}
+
       {/* Station pills — the live status AND the action target.
           - gray pending  : informational, not tappable
           - yellow (no-bartender bar pending) : tap → bar marked ready
@@ -807,11 +808,14 @@ function NotificationCard({
           sees only what's left to do.
 
           Single-station orders show one full-width pill; mixed orders
-          show two side-by-side, with served sides collapsing. */}
+          show two side-by-side, with served sides collapsing.
+
+          Pills are gated on `isClaimed` — the waiter must Preiau first. */}
       {(() => {
         const showKitchen = ready.kitchenInOrder && !kitchenServedEff;
         const showBar = ready.barInOrder && !barServedEff;
         if (!isPlaced && n.type !== "order_ready") return null;
+        if (!isClaimed) return null;
         if (!showKitchen && !showBar) return null;
         const barIsReady = ready.bar || barClosedLocal;
         const barNeedsWaiterTap =
@@ -856,32 +860,11 @@ function NotificationCard({
         );
       })()}
 
-      {/* Claim nudge — appears only when something is actionable and the
-          waiter hasn't taken the order yet. Tells them exactly what to
-          do next without burying the workflow in tooltips. */}
-      {needsClaimPrompt ? (
-        <p className="mt-2 text-fine text-[#f6c453] flex items-center justify-center gap-1.5">
-          <Hand size={12} strokeWidth={2} />
-          Apasă „Preiau" pentru a putea servi
-        </p>
-      ) : null}
-
       {hasLines && expanded ? (
         <OrderLinesPanel lines={n.orderLines ?? []} />
       ) : null}
 
       <div className="flex flex-wrap gap-2 mt-3">
-        {isPending && !n.claimedBy ? (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={claim}
-            className="inline-flex items-center gap-1.5 h-10 px-4 rounded-pill bg-action text-white text-caption font-medium disabled:opacity-60"
-          >
-            <Hand size={15} strokeWidth={1.75} />
-            Preiau
-          </button>
-        ) : null}
         {hasLines ? (
           <button
             type="button"
@@ -934,7 +917,7 @@ function OrderLinesPanel({ lines }: { lines: StaffOrderLine[] }) {
   return (
     <div className="mt-3 rounded-md border border-white/10 bg-black/20 overflow-hidden">
       {bar.length > 0 && kitchen.length > 0 ? (
-        <p className="text-fine text-[#f6c453] bg-[#f6c453]/10 px-3 py-1.5 border-b border-white/10">
+        <p className="text-caption font-medium text-[#f6c453] bg-[#f6c453]/10 px-3 py-2 border-b border-white/10">
           Bauturile întâi, apoi mâncarea.
         </p>
       ) : null}
@@ -977,18 +960,18 @@ function StationGroup({
   return (
     <div className={divider ? "border-t border-white/10" : ""}>
       <div
-        className={`flex items-center gap-1.5 px-3 pt-2 pb-1 text-fine uppercase tracking-wider ${accent}`}
+        className={`flex items-center gap-1.5 px-3 pt-2.5 pb-1.5 text-caption font-semibold uppercase tracking-wider ${accent}`}
       >
         {icon}
         {title} ({lines.reduce((acc, l) => acc + l.quantity, 0)})
       </div>
-      <ul className="px-3 pb-2.5 flex flex-col gap-1">
+      <ul className="px-3 pb-3 flex flex-col gap-1.5">
         {lines.map((l) => (
-          <li key={l.id} className="text-caption text-white/90">
-            <span className="tabular-nums text-white/60 mr-2">{l.quantity}×</span>
+          <li key={l.id} className="text-body text-white">
+            <span className="tabular-nums text-white/70 mr-2">{l.quantity}×</span>
             <span className="font-medium">{l.name}</span>
             {l.selections.length > 0 ? (
-              <span className="text-white/55">
+              <span className="text-white/65">
                 {" "}
                 · {l.selections.map((s) => s.choiceLabel).join(", ")}
               </span>

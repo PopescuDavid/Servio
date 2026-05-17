@@ -20,7 +20,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, Volume2, VolumeX } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/browser";
 import { markOrderReadyAtStation } from "@/lib/orders/kitchen-actions";
@@ -36,29 +36,57 @@ type Props = {
   locale: string;
 };
 
-function playChime() {
-  if (typeof window === "undefined") return;
+// Module-scope singleton so we don't churn AudioContexts on every chime.
+// Browsers force a freshly-created AudioContext into the `suspended` state
+// until the page has received a real user gesture (click / tap / key). The
+// kitchen tablet can sit idle for minutes between orders, so we can't
+// rely on incidental interaction — we expose an explicit "Activează
+// sunetul" button that resumes this context within a gesture handler.
+let audioCtx: AudioContext | null = null;
+function getAudioCtx(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  if (audioCtx) return audioCtx;
+  const AudioCtxCtor =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext })
+      .webkitAudioContext;
+  if (!AudioCtxCtor) return null;
   try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(880, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(660, ctx.currentTime + 0.18);
-    gain.gain.setValueAtTime(0.001, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.01);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.4);
+    audioCtx = new AudioCtxCtor();
   } catch {
-    // Autoplay policy can block; not critical.
+    return null;
+  }
+  return audioCtx;
+}
+
+function playChime() {
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+  // If the context is still suspended (audio not yet enabled by user),
+  // bail silently — the resume() must come from a user-gesture handler.
+  if (ctx.state === "suspended") return;
+  try {
+    // Two-note ascending pattern — louder and more distinctive than the
+    // floor chime, since kitchens have ambient noise from extractors,
+    // fridges, talking, etc.
+    const t0 = ctx.currentTime;
+    const beep = (start: number, freq: number, dur: number, peak: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(peak, start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      osc.start(start);
+      osc.stop(start + dur + 0.02);
+    };
+    beep(t0, 880, 0.22, 0.4);
+    beep(t0 + 0.26, 1175, 0.28, 0.42);
+  } catch {
+    // Defensive — AudioContext can throw on rare Safari builds.
   }
 }
 
@@ -86,6 +114,12 @@ export function KitchenLive({
   // client hydrates one second later with `0:32` → React hydration error).
   // The useEffect below sets it on mount and ticks every second.
   const [now, setNow] = useState<number | null>(null);
+
+  // Audio enablement: the AudioContext can only be resumed inside a real
+  // user gesture, so we surface an explicit "Activează sunetul" button
+  // until the cook taps it once. After that it stays unlocked for the
+  // session and every new-ticket chime plays without extra interaction.
+  const [audioEnabled, setAudioEnabled] = useState(false);
 
   // Track order IDs we've already chimed on so realtime echoes don't
   // re-ping the prep station on every status update.
@@ -168,6 +202,26 @@ export function KitchenLive({
 
   const stationLabel = station === "bar" ? "Bar" : "Bucătărie";
 
+  const enableAudio = () => {
+    const ctx = getAudioCtx();
+    if (!ctx) {
+      // No Web Audio API at all (very old browser). Mark enabled anyway
+      // so we don't keep nagging — vibration may still work.
+      setAudioEnabled(true);
+      return;
+    }
+    const finalize = () => {
+      setAudioEnabled(true);
+      // Play a short confirmation beep so the user knows it worked.
+      playChime();
+    };
+    if (ctx.state === "suspended") {
+      ctx.resume().then(finalize).catch(finalize);
+    } else {
+      finalize();
+    }
+  };
+
   return (
     <div className="flex flex-col gap-6">
       <header className="flex items-end justify-between gap-4 flex-wrap">
@@ -177,10 +231,27 @@ export function KitchenLive({
           </p>
           <h2 className="mt-0.5">{stationLabel}</h2>
         </div>
-        <span className="text-caption text-ink-muted">
-          {tickets.length}{" "}
-          {tickets.length === 1 ? "comandă activă" : "comenzi active"}
-        </span>
+        <div className="flex items-center gap-3">
+          {!audioEnabled ? (
+            <button
+              type="button"
+              onClick={enableAudio}
+              className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-pill bg-[#1f7a3a] hover:bg-[#1a6831] text-white text-caption font-medium"
+            >
+              <VolumeX size={16} strokeWidth={2} />
+              Activează sunetul
+            </button>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 h-10 px-3 rounded-pill bg-canvas border border-hairline text-ink-80 text-fine">
+              <Volume2 size={14} strokeWidth={2} />
+              Sunet activ
+            </span>
+          )}
+          <span className="text-caption text-ink-muted">
+            {tickets.length}{" "}
+            {tickets.length === 1 ? "comandă activă" : "comenzi active"}
+          </span>
+        </div>
       </header>
 
       {tickets.length === 0 ? (

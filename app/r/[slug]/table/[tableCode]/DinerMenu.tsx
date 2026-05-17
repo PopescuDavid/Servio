@@ -377,7 +377,7 @@ function SectionHeader({
   const num = String(index).padStart(2, "0");
   return (
     <header className="flex flex-col items-start gap-2">
-      <div className="flex items-center gap-3 text-[11px] uppercase tracking-[0.28em] text-ink-muted/85 font-medium">
+      <div className="flex items-center gap-3 text-fine uppercase tracking-[0.28em] text-ink-muted/85 font-medium">
         <span className="tabular-nums">{num}</span>
         <span className="h-px w-8 bg-ink/15" />
         <span>{t("section_eyebrow")}</span>

@@ -215,7 +215,7 @@ export function CategoryChipRail({ chips, sectionIds }: Props) {
               {c.visibleCount > 0 && c.visibleCount < 99 ? (
                 <span
                   className={
-                    "ml-1.5 text-[10px] font-normal " +
+                    "ml-1.5 text-[11px] font-normal " +
                     (isActive ? "text-canvas/70" : "text-ink-muted")
                   }
                 >
