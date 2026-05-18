@@ -25,7 +25,7 @@
 // All writes use the service-role client because the diner is anon.
 
 import { createAdminClient } from "@/lib/supabase/admin";
-import { sendPushToRestaurant } from "@/lib/staff/push";
+import { sendPushForSession } from "@/lib/staff/push";
 
 import {
   computeOrderTotals,
@@ -418,8 +418,13 @@ export async function placeOrder(
     });
   }
 
-  // 11) Best-effort push.
-  void sendPushToRestaurant(restaurantId, {
+  // 11) Best-effort push. Session-aware routing: if the table already
+  // has an owner (this isn't the first order of the session), the
+  // alert ONLY pings that chelner's devices — every other chelner on
+  // the floor would otherwise get a buzz for a table they can't act
+  // on. For the first order on a fresh session (claimed_by IS NULL),
+  // we still fan out so the next chelner to look up can Preiau.
+  void sendPushForSession(restaurantId, sessionId, {
     title: `Masa ${tbl.code} · comandă nouă`,
     body: `${itemCount} ${itemCount === 1 ? "articol" : "articole"} · ${(totals.totalBani / 100).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} lei`,
     url: "/dashboard/floor",

@@ -23,7 +23,7 @@ import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { getActiveMembership } from "@/lib/auth/current";
-import { sendPushToRestaurant } from "@/lib/staff/push";
+import { sendPushForSession } from "@/lib/staff/push";
 import type { Database } from "@/lib/database.types";
 
 type Station = Database["public"]["Enums"]["station"];
@@ -281,7 +281,12 @@ export async function markOrderReadyAtStation(
     : station === "bar"
       ? "Ridici băuturile; bucătăria încă pregătește restul"
       : "Ridici mâncarea; barul încă pregătește restul";
-  void sendPushToRestaurant(active.restaurant_id, {
+  // Session-aware routing: by the time kitchen/bar marks ready, the
+  // order's session is owned by the chelner who took it. Push ONLY to
+  // them — other chelneri would otherwise get a buzz to grab food
+  // they have no claim on. Fan-out fallback if somehow the session is
+  // unclaimed (e.g. owner-direct order from /dashboard/kitchen path).
+  void sendPushForSession(active.restaurant_id, order.table_session_id, {
     title: pushTitle,
     body: pushBody,
     url: "/dashboard/floor",

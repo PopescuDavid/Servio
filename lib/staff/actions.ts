@@ -22,7 +22,7 @@ import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { getActiveMembership } from "@/lib/auth/current";
-import { sendPushToRestaurant } from "@/lib/staff/push";
+import { sendPushForSession } from "@/lib/staff/push";
 import {
   loadSessionBill,
   loadSessionBillBySlug,
@@ -181,7 +181,13 @@ export async function requestCheck(formData: FormData) {
     })} lei · ${bill.orderCount} ${bill.orderCount === 1 ? "comandă" : "comenzi"}` +
     (paymentMethod ? ` · ${paymentMethod === "card" ? "card" : "cash"}` : "");
 
-  void sendPushToRestaurant(rest.id, {
+  // Session-aware routing: by the time a diner taps "cere nota", the
+  // session almost always has an owner (the chelner who took the first
+  // order). Push only to them — every other chelner on the floor would
+  // otherwise get a buzz for a table they can't act on. If somehow
+  // unclaimed (cere-nota arrived before any order claim, e.g. clock
+  // skew), fall back to fan-out so the message isn't silently dropped.
+  void sendPushForSession(rest.id, bill.sessionId, {
     title: `${tableLabel} cere nota`,
     body: subtitle + (noteRaw ? ` · „${noteRaw}"` : ""),
     url: "/dashboard/floor",
