@@ -44,6 +44,11 @@ export function DashboardRealtimeRefresher({ restaurantId }: Props) {
     // otherwise freeze until the user navigates away and back. 15s is
     // generous enough to be a no-op when realtime works.
     let realtimeOk = false;
+    // Set when an `orders` event arrives while the tab is hidden. We use
+    // it to decide whether the visibilitychange handler should refresh
+    // when the user comes back. Without this flag we'd refresh on EVERY
+    // alt-tab (causing a visible flash) even when nothing changed.
+    let dirtyWhileHidden = false;
     const pollId = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       if (!realtimeOk) router.refresh();
@@ -52,8 +57,10 @@ export function DashboardRealtimeRefresher({ restaurantId }: Props) {
     const scheduleRefresh = () => {
       if (document.visibilityState !== "visible") {
         // Tab is in the background — skip the refresh so we don't burn
-        // server time on a page nobody is reading. The visibilitychange
-        // listener below will fire one when the tab comes back.
+        // server time on a page nobody is reading, but remember that
+        // something did change so the visibilitychange handler picks it
+        // up when the tab comes back.
+        dirtyWhileHidden = true;
         return;
       }
       if (refreshTimerRef.current !== null) {
@@ -66,7 +73,15 @@ export function DashboardRealtimeRefresher({ restaurantId }: Props) {
     };
 
     const onVisibility = () => {
-      if (document.visibilityState === "visible") router.refresh();
+      if (document.visibilityState !== "visible") return;
+      // Only refresh on tab-return if we actually missed something. The
+      // `!realtimeOk` branch is defensive — if the socket is known dead
+      // we can't trust that "no events" means "no changes", so we sync
+      // once on return and let the 15s poll take over from there.
+      if (dirtyWhileHidden || !realtimeOk) {
+        dirtyWhileHidden = false;
+        router.refresh();
+      }
     };
     document.addEventListener("visibilitychange", onVisibility);
 
