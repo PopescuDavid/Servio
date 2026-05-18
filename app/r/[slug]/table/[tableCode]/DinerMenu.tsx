@@ -127,6 +127,13 @@ function Inner({
   const toggleFilter = (f: DietaryFilter) =>
     setFilters((xs) => (xs.includes(f) ? xs.filter((x) => x !== f) : [...xs, f]));
 
+  // Sticky chrome height — header (64) + chip rail (48) + a small visual
+  // pad. When the search bar is open it adds another ~64px of fixed
+  // chrome that pushes the active section under the chip rail; account
+  // for it so a chip-tap scrolls to a position the diner can actually
+  // read.
+  const sectionScrollMarginTop = searchOpen ? 200 : 136;
+
   const openConfigurator = (item: Item) => {
     setSelectedItem(item);
     setEditingIndex(null);
@@ -216,20 +223,16 @@ function Inner({
             }}
           />
         ) : (
-          filteredCategories.map((cat, catIdx) =>
+          filteredCategories.map((cat) =>
             cat.items.length === 0 ? null : (
               <section
                 key={cat.id}
                 id={sectionIdFor(cat.id)}
-                style={{ scrollMarginTop: "136px" }}
-                className="pt-10 sm:pt-14 first:pt-6 sm:first:pt-10"
+                style={{ scrollMarginTop: `${sectionScrollMarginTop}px` }}
+                className="pt-8 sm:pt-12 first:pt-3 sm:first:pt-6"
               >
-                <SectionHeader
-                  index={catIdx + 1}
-                  name={cat.name}
-                  tagline={cat.tagline}
-                />
-                <ul className="mt-4 sm:mt-6 divide-y divide-hairline/60 sm:grid sm:grid-cols-2 sm:divide-y-0 sm:gap-x-10 sm:gap-y-2">
+                <SectionHeader name={cat.name} tagline={cat.tagline} />
+                <ul className="mt-3 sm:mt-5 divide-y divide-hairline/60 sm:grid sm:grid-cols-2 sm:divide-y-0 sm:gap-x-10 sm:gap-y-2">
                   {cat.items.map((item) => (
                     <li
                       key={item.id}
@@ -365,42 +368,30 @@ function OrderPlacement({
 }
 
 function SectionHeader({
-  index,
   name,
   tagline,
 }: {
-  index: number;
   name: string;
   tagline: string;
 }) {
-  const { t } = useLocale();
-  const num = String(index).padStart(2, "0");
   return (
     <header className="flex flex-col items-start gap-2">
-      <div className="flex items-center gap-3 text-fine uppercase tracking-[0.28em] text-ink-muted/85 font-medium">
-        <span className="tabular-nums">{num}</span>
-        <span className="h-px w-8 bg-ink/15" />
-        <span>{t("section_eyebrow")}</span>
-      </div>
       <h2
         className="font-serif text-ink leading-[1.04] tracking-[-0.015em]"
         style={{
-          fontSize: "clamp(28px, 5vw, 40px)",
+          fontSize: "clamp(26px, 4.6vw, 36px)",
           fontVariationSettings: "'opsz' 144, 'SOFT' 50",
           fontWeight: 500,
         }}
       >
         {name}
       </h2>
+      <div aria-hidden className="h-px w-10 bg-ink/30" />
       {tagline ? (
-        <p className="text-body text-ink-muted italic max-w-prose">
+        <p className="text-body text-ink-muted italic max-w-prose mt-0.5">
           {tagline}
         </p>
       ) : null}
-      <div
-        aria-hidden
-        className="mt-1 h-px w-full bg-gradient-to-r from-ink/20 via-ink/8 to-transparent"
-      />
     </header>
   );
 }

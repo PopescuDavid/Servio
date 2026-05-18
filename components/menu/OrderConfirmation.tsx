@@ -39,7 +39,7 @@ export function OrderConfirmation({
         <Check size={18} strokeWidth={2.25} />
       </div>
       <div className="flex-1 min-w-0">
-        <div className="text-body font-semibold">Comanda plasată</div>
+        <div className="text-body font-semibold">{t("order_placed")}</div>
         <div className="text-caption text-white/85 mt-0.5">
           {t("item", { n: itemCount })} · {formatPrice(totalBani)}
         </div>

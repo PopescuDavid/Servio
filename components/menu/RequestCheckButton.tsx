@@ -114,7 +114,7 @@ export function RequestCheckButton({
             if (status.kind !== "sending") setOpen(false);
           }}
         >
-          <header className="flex items-center justify-between">
+          <header className="shrink-0 flex items-center justify-between">
             <div>
               <h3 className="text-tagline font-display font-semibold">
                 Nota mea
@@ -139,49 +139,47 @@ export function RequestCheckButton({
           </header>
 
           {!hasOrders ? (
-            <div className="mt-6 text-center text-ink-muted text-body">
+            <div className="flex-1 overflow-y-auto mt-6 text-center text-ink-muted text-body">
               Nu ai plasat nicio comandă încă.
               <div className="text-caption mt-1">
                 Adaugă produse în coș și apasă „Plasează comanda".
               </div>
             </div>
           ) : (
-            <>
-              <div className="mt-4 max-h-[44vh] overflow-y-auto pr-1">
-                {sessionBill?.orders.map((order, idx) => (
-                  <div key={order.id} className="mb-4 last:mb-0">
-                    <div className="text-body font-semibold text-ink-80 mb-1.5">
-                      Comanda {idx + 1}
-                    </div>
-                    <ul className="space-y-2">
-                      {order.lines.map((line) => (
-                        <li
-                          key={line.id}
-                          className="flex justify-between gap-3 text-body leading-snug"
-                        >
-                          <span className="flex-1 min-w-0">
-                            <span className="text-ink">
-                              {line.quantity > 1 ? `${line.quantity}× ` : ""}
-                              {line.name}
-                            </span>
-                            {line.selections.length > 0 ? (
-                              <span className="text-ink-muted">
-                                {" · "}
-                                {line.selections
-                                  .map((s) => s.label)
-                                  .join(" · ")}
-                              </span>
-                            ) : null}
-                          </span>
-                          <span className="text-ink whitespace-nowrap tabular-nums">
-                            {formatPrice(line.lineTotalBani)}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
+            <div className="flex-1 overflow-y-auto -mx-5 sm:-mx-6 px-5 sm:px-6 mt-4">
+              {sessionBill?.orders.map((order, idx) => (
+                <div key={order.id} className="mb-4 last:mb-0">
+                  <div className="text-body font-semibold text-ink-80 mb-1.5">
+                    Comanda {idx + 1}
                   </div>
-                ))}
-              </div>
+                  <ul className="space-y-2">
+                    {order.lines.map((line) => (
+                      <li
+                        key={line.id}
+                        className="flex justify-between gap-3 text-body leading-snug"
+                      >
+                        <span className="flex-1 min-w-0">
+                          <span className="text-ink">
+                            {line.quantity > 1 ? `${line.quantity}× ` : ""}
+                            {line.name}
+                          </span>
+                          {line.selections.length > 0 ? (
+                            <span className="text-ink-muted">
+                              {" · "}
+                              {line.selections
+                                .map((s) => s.label)
+                                .join(" · ")}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="text-ink whitespace-nowrap tabular-nums">
+                          {formatPrice(line.lineTotalBani)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
 
               <div className="mt-4 pt-3 border-t border-hairline space-y-1.5 text-body">
                 <div className="flex justify-between text-ink-muted">
@@ -226,7 +224,7 @@ export function RequestCheckButton({
                 </div>
               ) : null}
 
-              <div className="mt-5">
+              <div className="mt-5 mb-2">
                 <label className="text-body text-ink-80 font-medium">
                   Mențiune (opțional)
                   <input
@@ -237,34 +235,36 @@ export function RequestCheckButton({
                   />
                 </label>
               </div>
-            </>
+            </div>
           )}
 
-          <button
-            type="button"
-            disabled={status.kind === "sending" || !hasOrders}
-            onClick={submit}
-            className="mt-5 w-full h-12 rounded-pill bg-ink text-white text-body font-semibold tracking-[-0.005em] shadow-[0_8px_22px_-8px_rgba(0,0,0,0.4)] hover:bg-ink-80 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {status.kind === "sending"
-              ? "Se trimite…"
-              : status.kind === "success"
-                ? "Trimis ✓"
-                : hasOrders
-                  ? `Cere nota · ${formatPrice(grandTotal)}`
-                  : "Plasează o comandă mai întâi"}
-          </button>
+          <div className="shrink-0 pt-4 mt-1 border-t border-hairline/60">
+            <button
+              type="button"
+              disabled={status.kind === "sending" || !hasOrders}
+              onClick={submit}
+              className="w-full h-12 rounded-pill bg-ink text-white text-body font-semibold tracking-[-0.005em] shadow-[0_8px_22px_-8px_rgba(0,0,0,0.4)] hover:bg-ink-80 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {status.kind === "sending"
+                ? "Se trimite…"
+                : status.kind === "success"
+                  ? "Trimis ✓"
+                  : hasOrders
+                    ? `Cere nota · ${formatPrice(grandTotal)}`
+                    : "Plasează o comandă mai întâi"}
+            </button>
 
-          {status.kind === "success" ? (
-            <p className="mt-3 text-caption text-ink text-center">
-              {status.message}
-            </p>
-          ) : null}
-          {status.kind === "error" ? (
-            <p className="mt-3 text-caption text-[#b8331d] text-center">
-              {status.message}
-            </p>
-          ) : null}
+            {status.kind === "success" ? (
+              <p className="mt-3 text-caption text-ink text-center">
+                {status.message}
+              </p>
+            ) : null}
+            {status.kind === "error" ? (
+              <p className="mt-3 text-caption text-[#b8331d] text-center">
+                {status.message}
+              </p>
+            ) : null}
+          </div>
         </Sheet>
       ) : null}
     </>
@@ -316,14 +316,20 @@ function Sheet({
   if (!mounted) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[2000] flex items-center justify-center p-4 sm:p-6">
+    <div className="fixed inset-0 z-[2000] flex items-end sm:items-center justify-center sm:p-6">
       <button
         type="button"
         onClick={onClose}
         aria-label="Închide"
         className="absolute inset-0 bg-black/65 backdrop-blur-md"
       />
-      <div className="relative bg-canvas w-full max-w-md rounded-lg p-5 sm:p-6 shadow-product max-h-[88vh] overflow-y-auto">
+      <div
+        className="relative bg-canvas w-full max-w-md sm:rounded-lg rounded-t-lg p-5 sm:p-6 shadow-product flex flex-col"
+        style={{
+          maxHeight: "calc(100dvh - env(safe-area-inset-top))",
+          paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom))",
+        }}
+      >
         {children}
       </div>
     </div>,

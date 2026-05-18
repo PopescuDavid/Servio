@@ -216,88 +216,97 @@ export function ItemDetail({ item, editingIndex, initialLine, onClose }: Props) 
             ) : null}
           </div>
 
-        {item.description ? (
-          <p className="text-body text-ink">{item.description}</p>
-        ) : null}
+          {item.description ? (
+            <p className="text-body text-ink">{item.description}</p>
+          ) : null}
 
-        {item.allergens.length > 0 ? (
-          <p className="text-caption text-ink-muted">
-            <span className="font-semibold text-ink">{t("contains")}:</span>{" "}
-            {item.allergens.join(", ")}
-          </p>
-        ) : null}
+          {item.allergens.length > 0 ? (
+            <p className="text-caption text-ink-muted">
+              <span className="font-semibold text-ink">{t("contains")}:</span>{" "}
+              {item.allergens.join(", ")}
+            </p>
+          ) : null}
 
-        {item.options.map((group) => (
-          <div key={group.id}>
-            <div className="text-caption font-semibold text-ink mb-2 flex items-center gap-2">
-              <span>{group.name}</span>
-              {group.isRequired ? (
-                <span className="text-[11px] text-ink-muted uppercase tracking-wider">
-                  · {t("required")}
-                </span>
-              ) : null}
+          {item.options.map((group) => (
+            <div key={group.id}>
+              <div className="text-caption font-semibold text-ink mb-2 flex items-center gap-2">
+                <span>{group.name}</span>
+                {group.isRequired ? (
+                  <span className="text-[11px] text-ink-muted uppercase tracking-wider">
+                    · {t("required")}
+                  </span>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {group.choices.map((c) => {
+                  const selected =
+                    group.kind === "single"
+                      ? singles[group.id] === c.id
+                      : (multis[group.id] ?? []).includes(c.id);
+                  return (
+                    <button
+                      key={c.id}
+                      onClick={() =>
+                        group.kind === "single"
+                          ? setSingle(group.id, c.id)
+                          : toggleMulti(group.id, c.id)
+                      }
+                      className={
+                        "rounded-pill px-4 py-2 text-caption min-h-[40px] flex items-center gap-1.5 " +
+                        (selected
+                          ? "border-2 border-focus font-semibold text-ink"
+                          : "border border-hairline text-ink hover:bg-parchment")
+                      }
+                    >
+                      <span>{c.label}</span>
+                      {c.priceDeltaBani > 0 ? (
+                        <span className="text-[11px] text-ink-muted">
+                          +{formatPrice(c.priceDeltaBani)}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2">
-              {group.choices.map((c) => {
-                const selected =
-                  group.kind === "single"
-                    ? singles[group.id] === c.id
-                    : (multis[group.id] ?? []).includes(c.id);
-                return (
-                  <button
-                    key={c.id}
-                    onClick={() =>
-                      group.kind === "single"
-                        ? setSingle(group.id, c.id)
-                        : toggleMulti(group.id, c.id)
-                    }
-                    className={
-                      "rounded-pill px-4 py-2 text-caption min-h-[40px] flex items-center gap-1.5 " +
-                      (selected
-                        ? "border-2 border-focus font-semibold text-ink"
-                        : "border border-hairline text-ink hover:bg-parchment")
-                    }
-                  >
-                    <span>{c.label}</span>
-                    {c.priceDeltaBani > 0 ? (
-                      <span className="text-[11px] text-ink-muted">
-                        +{formatPrice(c.priceDeltaBani)}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ))}
+          ))}
 
-        <div className="flex items-center justify-between mt-2">
-          <span className="text-caption text-ink-muted">{t("quantity")}</span>
-          <div className="flex items-center bg-parchment rounded-pill h-10 px-1 gap-1">
-            <button
-              aria-label={t("decrease")}
-              onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-              className="w-8 h-8 rounded-full hover:bg-canvas flex items-center justify-center text-ink"
-            >
-              <Minus size={16} strokeWidth={2} />
-            </button>
-            <span className="text-body font-semibold text-ink min-w-[24px] text-center">
-              {quantity}
-            </span>
-            <button
-              aria-label={t("increase")}
-              onClick={() => setQuantity((q) => q + 1)}
-              className="w-8 h-8 rounded-full hover:bg-canvas flex items-center justify-center text-ink"
-            >
-              <Plus size={16} strokeWidth={2} />
-            </button>
+          <div className="flex items-center justify-between mt-2">
+            <span className="text-caption text-ink-muted">{t("quantity")}</span>
+            <div className="flex items-center bg-parchment rounded-pill h-10 px-1 gap-1">
+              <button
+                aria-label={t("decrease")}
+                onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                className="w-8 h-8 rounded-full hover:bg-canvas flex items-center justify-center text-ink"
+              >
+                <Minus size={16} strokeWidth={2} />
+              </button>
+              <span className="text-body font-semibold text-ink min-w-[24px] text-center">
+                {quantity}
+              </span>
+              <button
+                aria-label={t("increase")}
+                onClick={() => setQuantity((q) => q + 1)}
+                className="w-8 h-8 rounded-full hover:bg-canvas flex items-center justify-center text-ink"
+              >
+                <Plus size={16} strokeWidth={2} />
+              </button>
+            </div>
           </div>
         </div>
 
+        {/* Sticky CTA footer — keeps "Add to order" visible even on tall
+            configurators (many option groups + long description). Without
+            this, the diner has to scroll past every option group to find
+            the button on small phones. */}
+        <div
+          className="shrink-0 border-t border-hairline/70 bg-canvas px-6 sm:px-8 py-4"
+          style={{ paddingBottom: "calc(1rem + env(safe-area-inset-bottom))" }}
+        >
           <button
             onClick={onAdd}
             disabled={missingRequired}
-            className="bg-ink text-white rounded-pill py-3.5 px-7 text-body font-semibold tracking-[-0.005em] w-full mt-2 shadow-[0_10px_28px_-10px_rgba(0,0,0,0.45)] hover:bg-ink-80 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="bg-ink text-white rounded-pill py-3.5 px-7 text-body font-semibold tracking-[-0.005em] w-full shadow-[0_10px_28px_-10px_rgba(0,0,0,0.45)] hover:bg-ink-80 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {missingRequired
               ? t("pick_an_option")

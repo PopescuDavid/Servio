@@ -41,25 +41,25 @@ export function HeroCover({ restaurantName, brandMark, tableCode }: Props) {
         }}
       />
 
-      <div className="max-w-text mx-auto px-6 sm:px-10 pt-12 sm:pt-16 lg:pt-24 pb-14 sm:pb-20 lg:pb-24 text-center">
+      <div className="max-w-text mx-auto px-5 sm:px-10 pt-9 sm:pt-14 lg:pt-20 pb-10 sm:pb-16 lg:pb-20 text-center">
         <div className="text-[11px] uppercase tracking-[0.32em] text-ink/55 font-medium">
           {t("welcome_eyebrow")}
         </div>
         <h1
-          className="mt-4 sm:mt-5 font-serif text-ink leading-[0.95] tracking-[-0.02em]"
+          className="mt-3 sm:mt-4 font-serif text-ink leading-[0.95] tracking-[-0.02em]"
           style={{
-            fontSize: "clamp(40px, 9vw, 68px)",
+            fontSize: "clamp(36px, 8.5vw, 64px)",
             fontVariationSettings: "'opsz' 144, 'SOFT' 50",
             fontWeight: 500,
           }}
         >
           {display}
         </h1>
-        <p className="mt-4 text-body text-ink/70 max-w-md mx-auto">
+        <p className="mt-3 sm:mt-4 text-body text-ink/70 max-w-md mx-auto">
           {t("hero_subtitle")}
         </p>
 
-        <div className="mt-7 inline-flex items-center gap-2 px-4 py-1.5 rounded-pill bg-ink/[0.06] backdrop-blur-sm border border-ink/[0.08]">
+        <div className="mt-6 sm:mt-7 inline-flex items-center gap-2 px-4 py-1.5 rounded-pill bg-ink/[0.06] backdrop-blur-sm border border-ink/[0.08]">
           <span
             aria-hidden
             className="w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.18)]"
@@ -68,17 +68,6 @@ export function HeroCover({ restaurantName, brandMark, tableCode }: Props) {
             {t("table_label")}{" "}
             <strong className="font-semibold text-ink">{tableCode}</strong>
           </span>
-        </div>
-
-        <div
-          aria-hidden
-          className="mt-10 flex items-center justify-center gap-3 text-ink/40"
-        >
-          <span className="h-px w-10 bg-ink/15" />
-          <span className="text-[11px] uppercase tracking-[0.28em]">
-            {t("menu_eyebrow")}
-          </span>
-          <span className="h-px w-10 bg-ink/15" />
         </div>
       </div>
     </section>

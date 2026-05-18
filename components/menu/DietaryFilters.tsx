@@ -10,7 +10,7 @@
 // requiring the diner to parse Romanian. Icons stay neutral when inactive
 // and adopt the foreground when active.
 
-import { Leaf, Sprout, WheatOff, MilkOff, X } from "lucide-react";
+import { Leaf, Sprout, WheatOff, MilkOff, X, SlidersHorizontal } from "lucide-react";
 import type { ComponentType, SVGProps } from "react";
 import type { Item } from "@/lib/menu/types";
 import { useLocale } from "./LocaleProvider";
@@ -74,10 +74,13 @@ export function DietaryFilters({ active, onToggle, onClear, allItems }: Props) {
 
   return (
     <div className="bg-canvas border-b border-hairline/70">
-      <div className="max-w-grid mx-auto px-4 sm:px-6 lg:px-10 py-3 flex items-center gap-2 overflow-x-auto"
+      <div className="max-w-grid mx-auto px-4 sm:px-6 lg:px-10 py-2.5 flex items-center gap-2 overflow-x-auto"
            style={{ scrollbarWidth: "none" }}>
-        <span className="text-[11px] uppercase tracking-[0.18em] font-semibold text-ink-muted/80 mr-1 shrink-0">
-          {t("filters")}
+        <span
+          aria-label={t("filters")}
+          className="shrink-0 inline-flex items-center justify-center w-7 h-7 rounded-full text-ink-muted"
+        >
+          <SlidersHorizontal size={14} strokeWidth={1.75} />
         </span>
         {visible.map((f) => {
           const isActive = active.includes(f);

@@ -9,7 +9,7 @@
 // banner + cart reset. We expose `onPlace` + `placing` props so the bar
 // shows a pending state and inline error without owning the action.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronUp, ChevronDown, Plus, Minus, X, Pencil } from "lucide-react";
 import { useCart, lineTotalBani, type CartLine } from "./CartProvider";
 import { useLocale } from "./LocaleProvider";
@@ -39,6 +39,21 @@ export function OrderBar({
   const { t, formatPrice } = useLocale();
   const [expanded, setExpanded] = useState(false);
 
+  // Close the expanded tray on Escape — diners on phones swipe down or hit
+  // back, but desktop browsers need the key. The body click-outside is
+  // handled by a backdrop element below; we register that here too so
+  // taps anywhere outside the tray collapse it without consuming the tap
+  // event for items in the menu (the backdrop sits BEHIND the floating
+  // bar's z-index but ABOVE the page).
+  useEffect(() => {
+    if (!expanded) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setExpanded(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [expanded]);
+
   if (items.length === 0) return null;
 
   const total = items.reduce((acc, x) => acc + lineTotalBani(x), 0);
@@ -56,6 +71,16 @@ export function OrderBar({
   return (
     <>
       {expanded ? (
+        <>
+          {/* Backdrop — click outside the tray to collapse. Sits under the
+              tray (z-1399) and under the sticky bar (z-1500), so taps on
+              the bar still toggle expand normally. */}
+          <button
+            type="button"
+            aria-label={t("close")}
+            onClick={() => setExpanded(false)}
+            className="fixed inset-0 z-[1399] bg-black/20"
+          />
         <div
           className="fixed inset-x-0 z-[1400] bg-canvas border-t border-hairline shadow-product"
           style={{ bottom: "calc(64px + env(safe-area-inset-bottom))" }}
@@ -147,6 +172,7 @@ export function OrderBar({
             </div>
           </div>
         </div>
+        </>
       ) : null}
 
       <div

@@ -55,6 +55,7 @@ const STRINGS = {
     section_eyebrow: "Categoria",
     popular: "Popular",
     no_results_hint: "Încearcă un alt termen sau resetează filtrele.",
+    order_placed: "Comanda plasată",
   },
   "en-US": {
     order_now: "Order now",
@@ -107,6 +108,7 @@ const STRINGS = {
     section_eyebrow: "Section",
     popular: "Popular",
     no_results_hint: "Try a different term or clear the filters.",
+    order_placed: "Order placed",
   },
 } as const;
 
