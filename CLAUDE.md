@@ -48,6 +48,36 @@ Do not skip this.
 
 ---
 
+## Database Migrations
+
+When you create a new file in `supabase/migrations/`, you are responsible for
+applying it to the remote Supabase project before saying the task is done.
+Code that depends on a column / trigger / function that exists only locally
+will deploy green but crash at runtime — the user has felt this enough times.
+
+Workflow for any migration you author:
+
+1. Write the SQL file under `supabase/migrations/NNNN_<name>.sql` using the
+   next sequential prefix (check `git ls-files supabase/migrations | tail -3`
+   to find the last one).
+2. Run `npx supabase migration list` to confirm the new file shows up as
+   `local=NNNN remote=<blank>`.
+3. Run `npx supabase db push` to apply it to the linked project.
+4. Run `npx supabase migration list` again to confirm `local=NNNN remote=NNNN`.
+5. If `db push` errors, surface the full error and stop — never edit a
+   pushed migration file. Author a new sequential migration that forward-fixes
+   the issue instead.
+
+Update `lib/database.types.ts` to match any schema change in the same commit.
+Either run typegen (`npx supabase gen types typescript --linked > lib/database.types.ts`)
+or hand-edit the affected Row/Insert/Update blocks — but the file must reflect
+what's in the DB by the end of the commit.
+
+Do not ask the user to run migrations themselves — that's a step they
+shouldn't have to babysit.
+
+---
+
 ## Response Format
 
 For every task, respond with:
