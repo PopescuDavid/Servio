@@ -56,14 +56,20 @@ export function HourlyChart({
         )}
       </header>
 
-      <div className="flex items-end gap-[3px] h-28">
+      {/* items-stretch (the default) is critical: it forces each column to
+          fill the container's 7rem height. If we used items-end here, the
+          columns would size to their content (the bar), and `height: X%`
+          on the bar would resolve against its own height → all bars
+          collapse to the 2px min. justify-end inside each column then
+          pins the bar to the bottom of its full-height track. */}
+      <div className="flex items-stretch gap-[3px] h-28">
         {points.map((p) => {
           const h = isEmpty ? 0 : (p.revenueBani / max) * 100;
           const isPeak = !isEmpty && p.hour === peak.hour;
           return (
             <div
               key={p.hour}
-              className="flex-1 flex flex-col items-stretch justify-end"
+              className="flex-1 flex flex-col justify-end"
               title={`${hourLabel(p.hour)} — ${formatBani(p.revenueBani, currency, locale)} · ${p.orderCount} ${p.orderCount === 1 ? "comandă" : "comenzi"}`}
             >
               <div
@@ -72,8 +78,8 @@ export function HourlyChart({
                   (isPeak ? "bg-action" : "bg-action/25 hover:bg-action/40")
                 }
                 style={{
-                  // min height of 2px so empty hours still register as a base
-                  // line — diners see the axis instead of a missing column.
+                  // min height of 2px so empty hours still register as a
+                  // baseline tick instead of vanishing entirely.
                   height: `max(${h.toFixed(1)}%, 2px)`,
                 }}
               />
