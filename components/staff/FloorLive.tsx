@@ -439,23 +439,22 @@ function NotificationFeed({
   currentUserRole: MemberRole;
   onChanged: () => void;
 }) {
-  const isPrivileged = currentUserRole !== "waiter";
-
-  // Visibility filter for waiters. A card claimed by another waiter is
-  // not actionable by us (the server already rejects), so leaving it in
-  // the feed was just visual noise — the floor reported confusion
-  // ("preluat de #ed85 dar tot îmi apare în UI"). Now: pending cards go
-  // to everyone (we all need to see fresh orders), my claims show only
-  // to me, and other waiters' claims stay hidden. Owner / manager bypass
-  // because their job is supervisory — they need the full picture.
+  // Universal visibility rule: a card claimed by anyone other than me
+  // disappears from MY feed. No role-based bypass — owners/managers
+  // who want to monitor a table use the table tile (red dot for
+  // pending alerts) and TableActionSheet for settle/abandon. A floor
+  // cluttered with other people's claims was the reported regression
+  // even for owners; this keeps "Cereri active" strictly about the
+  // things THIS user needs to act on.
   //
-  // A separate `hiddenClaimedCount` is surfaced as a discreet footnote
-  // so the floor knows the system isn't "empty" — just that other
-  // waiters are handling those tables.
+  // Reference to currentUserRole intentionally retained as a no-op
+  // dependency so a future audit landing role-aware behaviour (e.g.
+  // owner-only override toggle) has the prop ready and we don't have
+  // to re-thread the data path.
+  void currentUserRole;
   const visible = notifications.filter((n) => {
     if (n.status === "pending") return true;
-    if (n.claimedBy === currentUserId) return true;
-    return isPrivileged;
+    return n.claimedBy === currentUserId;
   });
   const hiddenClaimedCount = notifications.length - visible.length;
 
@@ -692,22 +691,21 @@ function NotificationCard({
   const kitchenServedEff = ready.kitchenServed || kitchenServedLocal;
   const barServedEff = ready.barServed || barServedLocal;
 
-  // Claim gate: a waiter must Preiau the order before they can act on
-  // any station pill, AND only the person who claimed it may act on
-  // its actions. Without the second half of that rule (the bug we're
-  // fixing), a second waiter could close someone else's table the
-  // moment after the first one tapped Preiau. Owner / manager bypass
-  // the gate because they're supervisory roles — they need to step in
-  // if a waiter dropped their phone mid-service.
+  // Strict claim ownership: only the person who tapped Preiau may act on
+  // the card's serve / resolve actions. Defense-in-depth — the parent
+  // already hides claimed-by-others from the feed, but if a stale UI
+  // ever shows them (a render between the realtime claim event and the
+  // refresh), the action paths still no-op. Owner / manager do not
+  // bypass at the card level either; they have settle/abandon via the
+  // TableActionSheet and station controls on /dashboard/kitchen and
+  // /dashboard/bar.
   //
-  // Note: `n.status` transitions pending → claimed once the waiter taps
-  // Preiau, so we must NOT also require `isPending` here — that'd lock
-  // the pills the moment after claim. The active feed only ever
-  // contains pending+claimed rows (resolved ones are filtered upstream).
+  // currentUserRole stays a referenced prop so future role-aware
+  // behaviour doesn't have to re-thread the data path.
+  void currentUserRole;
   const isClaimed = !!n.claimedBy;
   const isClaimer = isClaimed && n.claimedBy === currentUserId;
-  const isPrivileged = currentUserRole !== "waiter";
-  const canActOnClaim = isClaimer || isPrivileged;
+  const canActOnClaim = isClaimer;
   const serveAllowed = isClaimed && canActOnClaim;
 
   return (
