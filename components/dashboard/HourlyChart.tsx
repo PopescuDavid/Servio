@@ -1,7 +1,8 @@
 // Hour-of-day distribution for the selected sales window. Shows the
 // owner WHEN orders land — the highest-impact operational signal we
-// can derive from existing data. The peak hour is highlighted, and a
-// peak/lull copy line gives a one-glance read.
+// can derive from existing data. The peak hour is highlighted, gets
+// its exact revenue printed above the bar, and a copy line under the
+// title spells out the same number for accessibility.
 
 import { formatBani } from "@/lib/menu/format";
 import type { HourlyPoint } from "@/lib/dashboard/analytics";
@@ -33,7 +34,7 @@ export function HourlyChart({
   );
 
   return (
-    <div className="bg-canvas border border-hairline rounded-md p-5 flex flex-col gap-4">
+    <div className="bg-canvas border border-hairline rounded-md p-5 flex flex-col gap-3">
       <header className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
         <div>
           <h3 className="text-tagline font-display font-semibold">
@@ -55,6 +56,24 @@ export function HourlyChart({
           </span>
         )}
       </header>
+
+      {/* Value labels row matched column-for-column with the bars below.
+          Only the peak hour prints its value so the chart stays calm
+          (24 simultaneous labels would be illegible at narrow widths).
+          Kept as a separate flex row to avoid absolute positioning
+          plus to ensure the label can't overflow the card. */}
+      <div className="flex items-end gap-[3px] h-4 text-fine text-action font-semibold tabular-nums">
+        {points.map((p) => (
+          <div
+            key={`v-${p.hour}`}
+            className="flex-1 text-center leading-none"
+          >
+            {!isEmpty && p.hour === peak.hour
+              ? formatBani(p.revenueBani, currency, locale)
+              : ""}
+          </div>
+        ))}
+      </div>
 
       {/* items-stretch (the default) is critical: it forces each column to
           fill the container's 7rem height. If we used items-end here, the
@@ -88,16 +107,25 @@ export function HourlyChart({
         })}
       </div>
 
-      {/* Hour axis labels — every 3 hours keeps it readable on phones. */}
-      <div className="flex items-center gap-[3px] text-fine text-ink-muted">
-        {points.map((p) => (
-          <div
-            key={p.hour}
-            className="flex-1 text-center tabular-nums leading-none"
-          >
-            {p.hour % 3 === 0 ? String(p.hour).padStart(2, "0") : ""}
-          </div>
-        ))}
+      {/* Hour axis — every 2nd hour by default plus always the peak so
+          the owner can locate it without counting columns. The peak
+          label is rendered in bold ink to mirror the bar's solid fill. */}
+      <div className="flex items-start gap-[3px] text-fine text-ink-muted">
+        {points.map((p) => {
+          const isPeakHour = !isEmpty && p.hour === peak.hour;
+          const show = p.hour % 2 === 0 || isPeakHour;
+          return (
+            <div
+              key={`h-${p.hour}`}
+              className={
+                "flex-1 text-center tabular-nums leading-none " +
+                (isPeakHour ? "text-ink font-semibold" : "")
+              }
+            >
+              {show ? String(p.hour).padStart(2, "0") : ""}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

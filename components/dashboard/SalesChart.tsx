@@ -1,13 +1,18 @@
-// Compact SVG sales chart. No charting library — keeps the dependency
-// footprint zero and the component server-rendered.
+// Per-day SVG bar chart for the dashboard's sales window. No charting
+// library — keeps the dependency footprint zero and the component
+// server-renderable.
 //
-// Renders an area chart plus an x-axis with first / mid / last labels.
-// Empty data (all zeros) shows a flat baseline and an inline "No data yet"
-// hint so the page doesn't read as broken.
+// Why bars instead of a line: the old line chart with first/mid/last
+// labels left owners squinting to figure out which dot was "today" or
+// "Friday last week". Bars give a clear "what happened on which day"
+// read, plus per-day labels, weekday hints under each label (for ≤30
+// day ranges), a dashed average line, and per-bar SVG tooltips with the
+// exact figures.
 //
-// The card also hosts the days-range selector (right of the title) and a
-// small summary footer with best day + average-per-day — owners glance at
-// the chart shape, then check the numbers without scrolling.
+// Scales to container width through `preserveAspectRatio="none"`; a
+// dynamic min-width keeps each bar at least ~6px wide on phones so the
+// 90-day view doesn't compress into a smear (horizontal scroll on
+// mobile is the trade-off).
 
 import { formatBani } from "@/lib/menu/format";
 import type { DailyPoint, RangeDays } from "@/lib/dashboard/analytics";
@@ -22,10 +27,10 @@ type Props = {
 };
 
 const W = 800;
-const H = 220;
+const H = 240;
 const PAD_X = 24;
-const PAD_TOP = 16;
-const PAD_BOT = 32;
+const PAD_TOP = 18;
+const PAD_BOT = 48;
 
 export function SalesChart({
   points,
@@ -44,62 +49,87 @@ export function SalesChart({
     );
   }
 
+  const N = points.length;
   const innerW = W - PAD_X * 2;
   const innerH = H - PAD_TOP - PAD_BOT;
-  const stepX = points.length === 1 ? 0 : innerW / (points.length - 1);
+  const slot = innerW / N;
+  // Slightly narrower bars on dense ranges so neighbouring days don't
+  // look glued together.
+  const barWidthRatio = N <= 14 ? 0.68 : N <= 30 ? 0.58 : 0.52;
+  const barW = slot * barWidthRatio;
+  const barOffset = (slot - barW) / 2;
 
   const max = Math.max(...points.map((p) => p.revenueBani), 1);
 
-  const toXY = (p: DailyPoint, i: number) => {
-    const x = PAD_X + stepX * i;
-    const y = PAD_TOP + innerH - (p.revenueBani / max) * innerH;
-    return { x, y };
-  };
-
-  const coords = points.map(toXY);
-  const linePath = coords
-    .map((c, i) => `${i === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
-    .join(" ");
-  const areaPath =
-    `M ${PAD_X} ${PAD_TOP + innerH} ` +
-    coords
-      .map((c) => `L ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
-      .join(" ") +
-    ` L ${PAD_X + stepX * (points.length - 1)} ${PAD_TOP + innerH} Z`;
+  // getDailyRevenue seeds one bucket per day in the window sorted ASC, so
+  // the last point is always today.
+  const todayYmd = points[N - 1].day;
 
   const totalRevenue = points.reduce((s, p) => s + p.revenueBani, 0);
   const totalOrders = points.reduce((s, p) => s + p.orderCount, 0);
   const isEmpty = totalRevenue === 0;
 
-  const dayLabel = (ymd: string) => {
-    const [y, m, d] = ymd.split("-").map(Number);
-    return new Intl.DateTimeFormat(locale, {
-      day: "numeric",
-      month: "short",
-    }).format(new Date(Date.UTC(y, m - 1, d)));
-  };
-
-  const labels = (() => {
-    if (points.length <= 3) return points.map((_, i) => i);
-    const mid = Math.floor(points.length / 2);
-    return [0, mid, points.length - 1];
-  })();
-
-  // Summary stats shown under the chart so the owner doesn't have to do
-  // the math themselves. "Average per day" is computed over the whole
-  // window (including zero days) — that's the realistic baseline.
   const bestDay = isEmpty
     ? null
-    : points.reduce((best, p) => (p.revenueBani > best.revenueBani ? p : best));
-  const avgPerDay = isEmpty ? 0 : Math.round(totalRevenue / points.length);
+    : points.reduce((best, p) =>
+        p.revenueBani > best.revenueBani ? p : best
+      );
+  const avgPerDay = isEmpty ? 0 : Math.round(totalRevenue / N);
   const activeDays = points.filter((p) => p.revenueBani > 0).length;
+
+  // YYYY-MM-DD → Date. UTC anchor + UTC formatting keeps weekdays
+  // deterministic regardless of the server's wall clock timezone.
+  const parseDay = (ymd: string) => {
+    const [y, m, d] = ymd.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d));
+  };
+
+  const dateShort = (ymd: string) =>
+    new Intl.DateTimeFormat(locale, {
+      day: "numeric",
+      month: "short",
+      timeZone: "UTC",
+    }).format(parseDay(ymd));
+
+  const dateFull = (ymd: string) =>
+    new Intl.DateTimeFormat(locale, {
+      day: "numeric",
+      month: "long",
+      timeZone: "UTC",
+    }).format(parseDay(ymd));
+
+  const dateNumeric = (ymd: string) =>
+    new Intl.DateTimeFormat(locale, {
+      day: "numeric",
+      timeZone: "UTC",
+    }).format(parseDay(ymd));
+
+  const weekdayNarrow = (ymd: string) =>
+    new Intl.DateTimeFormat(locale, {
+      weekday: "narrow",
+      timeZone: "UTC",
+    }).format(parseDay(ymd));
+
+  // Label cadence kept loose enough to avoid overlap on the densest
+  // (90-day) range while still showing every day on the short ones.
+  const labelEvery = N <= 14 ? 1 : N <= 30 ? 2 : N <= 60 ? 5 : 7;
+  const showWeekday = N <= 30;
+  const useShortDate = N <= 14;
+
+  // Bar minimum so individual bars stay visible on phones. 8px per day
+  // means 14 days = 112px (comfortable), 90 days = 720px (horizontal
+  // scroll on small phones, acceptable trade for clarity).
+  const minWidthPx = Math.max(600, N * 8);
+
+  const avgY =
+    isEmpty ? 0 : PAD_TOP + innerH - (avgPerDay / max) * innerH;
 
   return (
     <div className="bg-canvas border border-hairline rounded-md p-5 flex flex-col gap-3">
       <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div>
           <h3 className="text-tagline font-display font-semibold">
-            Vânzări — ultimele {points.length} zile
+            Vânzări — ultimele {N} zile
           </h3>
           <p className="text-fine text-ink-muted">
             Total: {formatBani(totalRevenue, currency, locale)} ·{" "}
@@ -115,10 +145,11 @@ export function SalesChart({
           viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"
           role="img"
-          aria-label="Grafic vânzări"
-          className="w-full h-[220px] min-w-[480px]"
+          aria-label="Grafic vânzări zilnice"
+          className="w-full h-[240px] block"
+          style={{ minWidth: `${minWidthPx}px` }}
         >
-          {/* baseline */}
+          {/* Baseline */}
           <line
             x1={PAD_X}
             x2={W - PAD_X}
@@ -127,64 +158,141 @@ export function SalesChart({
             stroke="#e0e0e0"
             strokeWidth={1}
           />
-          {/* dashed midline for visual scale */}
-          <line
-            x1={PAD_X}
-            x2={W - PAD_X}
-            y1={PAD_TOP + innerH / 2}
-            y2={PAD_TOP + innerH / 2}
-            stroke="#f0f0f0"
-            strokeWidth={1}
-            strokeDasharray="4 6"
-          />
 
-          {!isEmpty ? (
-            <>
-              <path d={areaPath} fill="rgba(0,102,204,0.10)" />
-              <path
-                d={linePath}
-                fill="none"
-                stroke="#0066cc"
-                strokeWidth={2}
-              />
-              {coords.map((c, i) => (
-                <circle
-                  key={i}
-                  cx={c.x}
-                  cy={c.y}
-                  r={2.5}
-                  fill="#0066cc"
-                />
-              ))}
-            </>
+          {/* Average line — dashed, subtle. The footer Stats already
+              spell out the numeric value, so we don't label it on-chart. */}
+          {!isEmpty && avgPerDay > 0 ? (
+            <line
+              x1={PAD_X}
+              x2={W - PAD_X}
+              y1={avgY}
+              y2={avgY}
+              stroke="#0066cc"
+              strokeWidth={1}
+              strokeDasharray="3 5"
+              opacity={0.4}
+            />
           ) : null}
 
-          {/* x-axis labels */}
-          {labels.map((i) => {
-            const x = PAD_X + stepX * i;
+          {/* Bars */}
+          {points.map((p, i) => {
+            const x = PAD_X + i * slot + barOffset;
+            const isToday = p.day === todayYmd;
+            const isBest = bestDay !== null && p.day === bestDay.day;
+            const empty = p.revenueBani === 0;
+
+            // Empty days get a 2px stub at the baseline so the day still
+            // registers visually instead of vanishing — same intent as
+            // the hourly chart's empty-hour ticks.
+            if (empty) {
+              return (
+                <g key={p.day}>
+                  <rect
+                    x={x}
+                    y={PAD_TOP + innerH - 2}
+                    width={barW}
+                    height={2}
+                    fill="#e6e6e6"
+                  />
+                  <title>{`${dateFull(p.day)}: nicio comandă`}</title>
+                </g>
+              );
+            }
+
+            const h = (p.revenueBani / max) * innerH;
+            const y = PAD_TOP + innerH - h;
+            // Today gets the solid action colour; best day gets a
+            // medium shade so the owner can spot it at a glance even
+            // when today isn't best; other days a soft fill.
+            const fill = isToday
+              ? "#0066cc"
+              : isBest
+                ? "rgba(0,102,204,0.55)"
+                : "rgba(0,102,204,0.25)";
+
+            const tooltip = `${dateFull(p.day)} · ${formatBani(p.revenueBani, currency, locale)} · ${p.orderCount} ${p.orderCount === 1 ? "comandă" : "comenzi"}${isToday ? " (azi)" : ""}`;
+
             return (
-              <text
-                key={i}
-                x={x}
-                y={H - 10}
-                textAnchor="middle"
-                className="fill-ink-muted"
-                fontSize="11"
-                fontFamily="system-ui"
-              >
-                {dayLabel(points[i].day)}
-              </text>
+              <g key={p.day}>
+                <rect
+                  x={x}
+                  y={y}
+                  width={barW}
+                  height={h}
+                  fill={fill}
+                  rx={2}
+                />
+                <title>{tooltip}</title>
+              </g>
+            );
+          })}
+
+          {/* Date axis — first, last, today, and every Nth always shown. */}
+          {points.map((p, i) => {
+            const isToday = p.day === todayYmd;
+            const show =
+              isToday || i === 0 || i === N - 1 || i % labelEvery === 0;
+            if (!show) return null;
+
+            const cx = PAD_X + i * slot + slot / 2;
+            const label = useShortDate ? dateShort(p.day) : dateNumeric(p.day);
+            return (
+              <g key={`l-${p.day}`}>
+                <text
+                  x={cx}
+                  y={PAD_TOP + innerH + 16}
+                  textAnchor="middle"
+                  className={isToday ? "fill-ink" : "fill-ink-muted"}
+                  fontSize={N <= 14 ? "11" : "10"}
+                  fontWeight={isToday ? 600 : 400}
+                  fontFamily="system-ui"
+                >
+                  {label}
+                </text>
+                {showWeekday ? (
+                  <text
+                    x={cx}
+                    y={PAD_TOP + innerH + 30}
+                    textAnchor="middle"
+                    className="fill-ink-muted"
+                    fontSize="9"
+                    fontFamily="system-ui"
+                    opacity={0.75}
+                  >
+                    {weekdayNarrow(p.day)}
+                  </text>
+                ) : null}
+              </g>
             );
           })}
         </svg>
       </div>
+
+      {/* Compact legend — calls out the colour coding so the owner
+          doesn't have to guess what the dark bar means. */}
+      {!isEmpty ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-fine text-ink-muted">
+          <LegendSwatch fill="#0066cc" label="azi" />
+          {bestDay && bestDay.day !== todayYmd ? (
+            <LegendSwatch fill="rgba(0,102,204,0.55)" label="cea mai bună zi" />
+          ) : null}
+          <LegendSwatch fill="rgba(0,102,204,0.25)" label="celelalte zile" />
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              aria-hidden
+              className="inline-block w-4 border-t border-dashed border-action/60"
+            />
+            medie
+          </span>
+        </div>
+      ) : null}
 
       {!isEmpty ? (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-divider">
           <Stat label="Cea mai bună zi">
             {bestDay ? (
               <>
-                {dayLabel(bestDay.day)} ·{" "}
+                {dateShort(bestDay.day)} ·{" "}
                 <span className="text-ink font-semibold tabular-nums">
                   {formatBani(bestDay.revenueBani, currency, locale)}
                 </span>
@@ -200,12 +308,25 @@ export function SalesChart({
           </Stat>
           <Stat label="Zile cu vânzări">
             <span className="text-ink font-semibold tabular-nums">
-              {activeDays} / {points.length}
+              {activeDays} / {N}
             </span>
           </Stat>
         </div>
       ) : null}
     </div>
+  );
+}
+
+function LegendSwatch({ fill, label }: { fill: string; label: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span
+        aria-hidden
+        className="inline-block w-2.5 h-2.5 rounded-sm"
+        style={{ backgroundColor: fill }}
+      />
+      {label}
+    </span>
   );
 }
 
