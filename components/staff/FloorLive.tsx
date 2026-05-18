@@ -262,6 +262,18 @@ export function FloorLive({
       if (!realtimeOk) router.refresh();
     }, 10000);
 
+    // iOS PWA in background suspends JS entirely — the realtime websocket
+    // can be in a stale state when the chelner pulls the app back from
+    // their pocket. We saw a waiter miss a fresh order until they
+    // force-quit and reopened the app. Force a refresh on every visibility
+    // → visible transition so the feed catches up instantly without
+    // waiting on the 10s poll. The router.refresh is cheap (server-side
+    // re-render of one page) and de-duped by React.
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") router.refresh();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
     (async () => {
       const {
         data: { session },
@@ -330,6 +342,7 @@ export function FloorLive({
     return () => {
       cancelled = true;
       window.clearInterval(pollId);
+      document.removeEventListener("visibilitychange", onVisibility);
       if (channel) supabase.removeChannel(channel);
     };
   }, [restaurantId, router]);
@@ -426,14 +439,36 @@ function NotificationFeed({
   currentUserRole: MemberRole;
   onChanged: () => void;
 }) {
-  if (notifications.length === 0) {
+  const isPrivileged = currentUserRole !== "waiter";
+
+  // Visibility filter for waiters. A card claimed by another waiter is
+  // not actionable by us (the server already rejects), so leaving it in
+  // the feed was just visual noise — the floor reported confusion
+  // ("preluat de #ed85 dar tot îmi apare în UI"). Now: pending cards go
+  // to everyone (we all need to see fresh orders), my claims show only
+  // to me, and other waiters' claims stay hidden. Owner / manager bypass
+  // because their job is supervisory — they need the full picture.
+  //
+  // A separate `hiddenClaimedCount` is surfaced as a discreet footnote
+  // so the floor knows the system isn't "empty" — just that other
+  // waiters are handling those tables.
+  const visible = notifications.filter((n) => {
+    if (n.status === "pending") return true;
+    if (n.claimedBy === currentUserId) return true;
+    return isPrivileged;
+  });
+  const hiddenClaimedCount = notifications.length - visible.length;
+
+  if (visible.length === 0) {
     return (
       <section className="bg-white/5 border border-white/10 rounded-lg p-8 text-center">
         <p className="text-body text-white/70">
           Nicio cerere activă. Totul e sub control.
         </p>
         <p className="text-fine text-white/40 mt-1">
-          Vei primi notificare aici și pe telefon când o masă cere ceva.
+          {hiddenClaimedCount > 0
+            ? `${hiddenClaimedCount} ${hiddenClaimedCount === 1 ? "comandă preluată" : "comenzi preluate"} de alți chelneri.`
+            : "Vei primi notificare aici și pe telefon când o masă cere ceva."}
         </p>
       </section>
     );
@@ -444,7 +479,7 @@ function NotificationFeed({
   // done, the other still cooking) come next so the waiter can grab
   // what's available without waiting. Plain alerts after that.
   // Within each tier: pending before claimed, oldest first.
-  const sorted = [...notifications].sort((a, b) => {
+  const sorted = [...visible].sort((a, b) => {
     const ra = getReadyState(a);
     const rb = getReadyState(b);
     const tierA = ra.full ? 0 : ra.any ? 1 : 2;
@@ -459,7 +494,15 @@ function NotificationFeed({
   return (
     <section>
       <h3 className="text-fine uppercase tracking-wider text-white/50 mb-3">
-        Cereri active ({notifications.length})
+        Cereri active ({visible.length})
+        {hiddenClaimedCount > 0 ? (
+          <span className="ml-2 text-white/35 normal-case tracking-normal font-normal">
+            · {hiddenClaimedCount}{" "}
+            {hiddenClaimedCount === 1
+              ? "preluată de alt chelner"
+              : "preluate de alți chelneri"}
+          </span>
+        ) : null}
       </h3>
       <div className="flex flex-col gap-3">
         {sorted.map((n) => (
