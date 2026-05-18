@@ -211,7 +211,7 @@ function Inner({
         allItems={allItems}
       />
 
-      <main className="max-w-grid mx-auto px-4 sm:px-8 lg:px-10 pb-36 pt-2 sm:pt-4">
+      <main className="max-w-grid mx-auto px-4 sm:px-8 lg:px-10 pb-12 sm:pb-16 pt-2 sm:pt-4">
         {restaurant.categories.length === 0 ? (
           <EmptyMenu />
         ) : totalVisible === 0 ? (
