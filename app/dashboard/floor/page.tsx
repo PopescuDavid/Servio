@@ -30,8 +30,8 @@ export default async function FloorPage() {
   const hasBarStaff = rest?.has_bar_staff ?? true;
 
   const [notifications, tables] = await Promise.all([
-    listActiveNotifications(active.restaurant_id),
-    listTablesWithPending(active.restaurant_id),
+    listActiveNotifications(active.restaurant_id, user.id),
+    listTablesWithPending(active.restaurant_id, user.id),
   ]);
 
   return (

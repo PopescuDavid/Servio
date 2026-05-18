@@ -818,6 +818,8 @@ export type Database = {
       }
       table_sessions: {
         Row: {
+          claimed_at: string | null
+          claimed_by: string | null
           client_ip: unknown
           client_user_agent: string | null
           closed_at: string | null
@@ -836,6 +838,8 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          claimed_at?: string | null
+          claimed_by?: string | null
           client_ip?: unknown
           client_user_agent?: string | null
           closed_at?: string | null
@@ -854,6 +858,8 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          claimed_at?: string | null
+          claimed_by?: string | null
           client_ip?: unknown
           client_user_agent?: string | null
           closed_at?: string | null

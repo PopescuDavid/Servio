@@ -62,7 +62,8 @@ export type StaffTable = {
 };
 
 export async function listActiveNotifications(
-  restaurantId: string
+  restaurantId: string,
+  currentUserId: string
 ): Promise<StaffNotification[]> {
   const supabase = createClient();
 
@@ -79,7 +80,48 @@ export async function listActiveNotifications(
   if (notifErr) throw notifErr;
   if (!notifs || notifs.length === 0) return [];
 
-  const tableIds = Array.from(new Set(notifs.map((n) => n.table_id)));
+  // Session-ownership visibility filter. Once a chelner claims a session
+  // (via claimNotification), every notification on that session belongs
+  // to them and stays invisible to everyone else — even owners and
+  // managers. The actual claim is enforced at three layers:
+  //   1. notifications.claimed_by  (set by claimNotification + auto-claim
+  //      trigger from migration 0026)
+  //   2. table_sessions.claimed_by (set by claimNotification once per
+  //      session — the "owns the whole table" stamp)
+  //   3. server-side gates on settle / abandon / serve actions
+  //
+  // We filter by session-level claim here because the trigger guarantees
+  // it's always in sync with the notification-level claim, and the
+  // session anchor is what the user reasons about ("masa T1 e a mea").
+  // Pending notifications (status='pending') still go to everyone with
+  // visibility — the auto-claim only applies AFTER the session is owned.
+  const sessionIds = Array.from(
+    new Set(
+      notifs
+        .map((n) => n.table_session_id)
+        .filter((id): id is string => !!id)
+    )
+  );
+  const claimedByBySession = new Map<string, string | null>();
+  if (sessionIds.length > 0) {
+    const { data: sessRows } = await supabase
+      .from("table_sessions")
+      .select("id, claimed_by")
+      .in("id", sessionIds);
+    for (const s of sessRows ?? []) {
+      claimedByBySession.set(s.id, s.claimed_by ?? null);
+    }
+  }
+  const filtered = notifs.filter((n) => {
+    if (!n.table_session_id) return true; // legacy / orphan — keep visible
+    const sessClaimer = claimedByBySession.get(n.table_session_id) ?? null;
+    if (sessClaimer === null) return true; // unclaimed session — open to all
+    return sessClaimer === currentUserId;
+  });
+
+  if (filtered.length === 0) return [];
+
+  const tableIds = Array.from(new Set(filtered.map((n) => n.table_id)));
   const { data: tables } = await supabase
     .from("tables")
     .select("id, code, label")
@@ -90,7 +132,7 @@ export async function listActiveNotifications(
   // one round-trip so the floor view can expand details without a
   // per-card fetch.
   const orderIds: string[] = [];
-  for (const n of notifs) {
+  for (const n of filtered) {
     if (n.type !== "order_placed" && n.type !== "order_ready") continue;
     const oid = (n.payload as Record<string, unknown> | null)?.order_id;
     if (typeof oid === "string" && oid) orderIds.push(oid);
@@ -122,7 +164,7 @@ export async function listActiveNotifications(
   // selectable from the authenticated client, so we fall back to a
   // best-effort lookup through restaurant_members joined upstream — but
   // we don't have that join in v1. For now we surface a short id slice.
-  return notifs.map((n) => {
+  return filtered.map((n) => {
     const tbl = tableById.get(n.table_id);
     const payload = (n.payload ?? {}) as Record<string, unknown>;
     let orderLines: StaffOrderLine[] | null = null;
@@ -169,7 +211,8 @@ function shortId(uuid: string): string {
 }
 
 export async function listTablesWithPending(
-  restaurantId: string
+  restaurantId: string,
+  currentUserId: string
 ): Promise<StaffTable[]> {
   const supabase = createClient();
 
@@ -186,7 +229,7 @@ export async function listTablesWithPending(
       .eq("status", "pending"),
     supabase
       .from("table_sessions")
-      .select("id, table_id")
+      .select("id, table_id, claimed_by")
       .eq("restaurant_id", restaurantId)
       .eq("status", "active")
       .gt("expires_at", new Date().toISOString()),
@@ -204,10 +247,28 @@ export async function listTablesWithPending(
     );
   }
 
-  const sessionByTable = new Map<string, string>();
+  // Session-ownership filter for tiles:
+  //   * No active session     → tile visible to everyone (the table is
+  //                             open for a fresh diner to scan into).
+  //   * Active, unclaimed     → tile visible to everyone (anyone can
+  //                             still tap "Preiau" on the first alert
+  //                             from this diner and own the session).
+  //   * Active, mine          → tile visible to me (the bill builds up
+  //                             on my floor view as the diner orders).
+  //   * Active, someone else  → tile HIDDEN from me entirely. The other
+  //                             chelner is responsible; once they
+  //                             settle / abandon, the next session
+  //                             (different row) will reset visibility.
+  //
+  // We deliberately drop the table row from the list rather than render
+  // a greyed-out tile — the user explicitly asked for a clean floor
+  // ("ascundem acea masă"), and a half-visible tile would only invite
+  // accidental taps that hit a server gate.
+  type SessionRow = { id: string; table_id: string; claimed_by: string | null };
+  const sessionByTable = new Map<string, SessionRow>();
   const sessionIds: string[] = [];
-  for (const s of sessionsRes.data ?? []) {
-    sessionByTable.set(s.table_id, s.id);
+  for (const s of (sessionsRes.data as SessionRow[] | null) ?? []) {
+    sessionByTable.set(s.table_id, s);
     sessionIds.push(s.id);
   }
 
@@ -228,19 +289,25 @@ export async function listTablesWithPending(
     }
   }
 
-  return (tablesRes.data ?? []).map((t) => {
-    const sessionId = sessionByTable.get(t.id) ?? null;
-    const bill = sessionId ? billBySession.get(sessionId) : undefined;
-    return {
+  const tiles: StaffTable[] = [];
+  for (const t of tablesRes.data ?? []) {
+    const sess = sessionByTable.get(t.id);
+    // Hide tables whose active session is owned by someone else.
+    if (sess && sess.claimed_by && sess.claimed_by !== currentUserId) {
+      continue;
+    }
+    const bill = sess ? billBySession.get(sess.id) : undefined;
+    tiles.push({
       id: t.id,
       code: t.code,
       label: t.label ?? null,
       seats: t.seats,
       isActive: t.is_active,
       pendingNotificationCount: pendingByTable.get(t.id) ?? 0,
-      activeSessionId: sessionId,
+      activeSessionId: sess?.id ?? null,
       currentBillBani: bill?.total ?? 0,
       orderCount: bill?.count ?? 0,
-    };
-  });
+    });
+  }
+  return tiles;
 }

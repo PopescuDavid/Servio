@@ -207,6 +207,8 @@ export async function claimNotification(formData: FormData) {
   const userId = (await supabase.auth.getUser()).data.user?.id;
   if (!userId) throw new Error("Neautentificat");
 
+  const nowIso = new Date().toISOString();
+
   // First-claim wins: update only if still pending. If two waiters race,
   // the second one's update affects zero rows and we surface that.
   const { data, error } = await supabase
@@ -214,15 +216,46 @@ export async function claimNotification(formData: FormData) {
     .update({
       status: "claimed",
       claimed_by: userId,
-      claimed_at: new Date().toISOString(),
+      claimed_at: nowIso,
     })
     .eq("id", id)
     .eq("restaurant_id", active.restaurant_id)
     .eq("status", "pending")
-    .select("id")
+    .select("id, table_session_id")
     .maybeSingle();
 
   if (error) throw error;
+
+  // Propagate claim ownership up to the session so the WHOLE table is
+  // ours for the duration of the session. The session-level stamp is
+  // what hides this table from other waiters' tile grid and auto-
+  // claims any future notifications on this session (via the trigger
+  // from migration 0026). Race-safe: we only stamp if claimed_by is
+  // still NULL, so if two notifications on the same session were
+  // race-claimed by different waiters (extremely rare — implies they
+  // both raced past the first notification's pending guard at exactly
+  // the same instant), the session-level winner is determined here
+  // and the loser's claim still stands at the notification level (we
+  // don't unclaim notifications mid-flight to avoid losing user work).
+  if (data?.table_session_id) {
+    const { error: sessErr } = await supabase
+      .from("table_sessions")
+      .update({ claimed_by: userId, claimed_at: nowIso })
+      .eq("id", data.table_session_id)
+      .eq("restaurant_id", active.restaurant_id)
+      .is("claimed_by", null);
+    if (sessErr) {
+      // Soft-fail: the notification claim already succeeded; the table
+      // tile will simply not auto-disappear from peers' views and the
+      // 10s realtime poll will reconcile shortly. Logged for ops.
+      // eslint-disable-next-line no-console
+      console.warn("[claimNotification] session claim propagation failed", {
+        sessionId: data.table_session_id,
+        error: sessErr,
+      });
+    }
+  }
+
   revalidatePath("/dashboard/floor");
 
   return data
@@ -322,14 +355,23 @@ export async function settleTableDirect(formData: FormData) {
   const userId = (await supabase.auth.getUser()).data.user?.id;
   if (!userId) throw new Error("Neautentificat");
 
-  // Sanity: confirm the session belongs to this restaurant.
+  // Sanity: confirm the session belongs to this restaurant + enforce
+  // session-level claim ownership (migration 0026). The tile is hidden
+  // from non-owners in the UI but the server still gates so a stale
+  // tap or a DevTools call can't close someone else's table.
   const { data: sess } = await supabase
     .from("table_sessions")
-    .select("id")
+    .select("id, claimed_by")
     .eq("id", sessionId)
     .eq("restaurant_id", active.restaurant_id)
     .maybeSingle();
   if (!sess) return { ok: false as const, error: "Sesiune inexistentă." };
+  if (sess.claimed_by && sess.claimed_by !== userId) {
+    return {
+      ok: false as const,
+      error: "Masa e gestionată de alt chelner.",
+    };
+  }
 
   // Gate: refuse to close the table while the kitchen/bar still owes the
   // diner food. `order_items.status in (pending, preparing, ready)` means
@@ -407,11 +449,17 @@ export async function abandonTable(formData: FormData) {
 
   const { data: sess } = await supabase
     .from("table_sessions")
-    .select("id")
+    .select("id, claimed_by")
     .eq("id", sessionId)
     .eq("restaurant_id", active.restaurant_id)
     .maybeSingle();
   if (!sess) return { ok: false as const, error: "Sesiune inexistentă." };
+  if (sess.claimed_by && sess.claimed_by !== userId) {
+    return {
+      ok: false as const,
+      error: "Masa e gestionată de alt chelner.",
+    };
+  }
 
   const { error } = await supabase.rpc("abandon_table", {
     p_session_id: sessionId,
@@ -448,6 +496,25 @@ export async function getTableBillForStaff(
   if (error) return { ok: false, error: "Eroare la căutarea mesei." };
   if (!tbl || tbl.restaurant_id !== active.restaurant_id) {
     return { ok: false, error: "Masă invalidă." };
+  }
+
+  // Session-ownership gate (migration 0026). The tile is hidden from
+  // non-owners in the UI but a stale tap or a DevTools call shouldn't
+  // leak bill details either. We resolve the active session for the
+  // table and refuse to load its bill for anyone other than the
+  // claimer. Unowned + closed sessions stay open to all callers.
+  const userId = (await supabase.auth.getUser()).data.user?.id;
+  if (!userId) return { ok: false, error: "Neautentificat." };
+  const { data: sess } = await supabase
+    .from("table_sessions")
+    .select("id, claimed_by")
+    .eq("table_id", tableId)
+    .eq("restaurant_id", active.restaurant_id)
+    .eq("status", "active")
+    .gt("expires_at", new Date().toISOString())
+    .maybeSingle();
+  if (sess?.claimed_by && sess.claimed_by !== userId) {
+    return { ok: false, error: "Masa e gestionată de alt chelner." };
   }
 
   const bill = await loadSessionBill(active.restaurant_id, tableId);
