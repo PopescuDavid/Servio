@@ -93,6 +93,40 @@ export async function markOrderReadyAtStation(
   }
 
   const supabase = createClient();
+
+  // Claim ownership gate for waiter role only (no-bartender bar flow,
+  // where the waiter taps "Bar gata" themselves from the floor view).
+  // Kitchen / bar staff close their own station's prep independently of
+  // any floor claim — they don't see the notifications at all. Owner /
+  // manager bypass for supervisory override. For a waiter, only the
+  // person who tapped "Preiau" on the covering notification may close
+  // the bar leg, mirroring the markStationServed gate.
+  if (active.role === "waiter") {
+    const userId = (await supabase.auth.getUser()).data.user?.id;
+    if (!userId) return { ok: false, error: "Neautentificat." };
+    const { data: notif } = await supabase
+      .from("notifications")
+      .select("status, claimed_by")
+      .eq("restaurant_id", active.restaurant_id)
+      .eq("payload->>order_id", orderId)
+      .in("status", ["pending", "claimed"])
+      .in("type", ["order_placed", "order_ready"])
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (notif) {
+      if (notif.status === "pending") {
+        return { ok: false, error: "Preia comanda întâi." };
+      }
+      if (notif.claimed_by && notif.claimed_by !== userId) {
+        return {
+          ok: false,
+          error: "Comanda e preluată de alt chelner.",
+        };
+      }
+    }
+  }
+
   const nowIso = new Date().toISOString();
 
   // Move every still-active line at this station to `ready`. The double

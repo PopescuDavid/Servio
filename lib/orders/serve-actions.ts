@@ -65,6 +65,40 @@ export async function markStationServed(
   const userId = (await supabase.auth.getUser()).data.user?.id;
   if (!userId) return { ok: false, error: "Neautentificat." };
 
+  // Claim ownership gate for waiters. Owner / manager are supervisory
+  // roles and bypass the check so they can intervene if a waiter dropped
+  // their phone mid-service. For a waiter, only the person who tapped
+  // "Preiau" on the covering order_placed / order_ready notification may
+  // mark its stations served — without this, a second waiter could close
+  // someone else's table the moment after the first one claimed it,
+  // which is the bug the floor was reporting.
+  if (active.role === "waiter") {
+    const { data: notif } = await supabase
+      .from("notifications")
+      .select("status, claimed_by")
+      .eq("restaurant_id", active.restaurant_id)
+      .eq("payload->>order_id", orderId)
+      .in("status", ["pending", "claimed"])
+      .in("type", ["order_placed", "order_ready"])
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    // No active notification means the claim concept doesn't apply
+    // (the order was already resolved upstream); we let the serve action
+    // through so a lingering item line can still be closed.
+    if (notif) {
+      if (notif.status === "pending") {
+        return { ok: false, error: "Preia comanda întâi." };
+      }
+      if (notif.claimed_by && notif.claimed_by !== userId) {
+        return {
+          ok: false,
+          error: "Comanda e preluată de alt chelner.",
+        };
+      }
+    }
+  }
+
   const nowIso = new Date().toISOString();
 
   // 1) Order items: mark every still-active line at this station as

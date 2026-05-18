@@ -245,12 +245,28 @@ export async function resolveNotification(formData: FormData) {
   // session→closed); resolving an order_placed just marks the alert handled.
   const { data: notif } = await supabase
     .from("notifications")
-    .select("id, type, table_session_id, status")
+    .select("id, type, table_session_id, status, claimed_by")
     .eq("id", id)
     .eq("restaurant_id", active.restaurant_id)
     .maybeSingle();
   if (!notif) {
     return { ok: false as const, error: "Notificarea nu există." };
+  }
+
+  // Claim ownership gate for waiters. A second waiter clicking "Plată
+  // finalizată" on someone else's claimed "Cere nota" would otherwise
+  // close the table from under them and trigger settlement attribution
+  // to the wrong person. Owner / manager bypass for supervisory override.
+  if (active.role === "waiter") {
+    if (notif.status === "pending") {
+      return { ok: false as const, error: "Preia notificarea întâi." };
+    }
+    if (notif.claimed_by && notif.claimed_by !== userId) {
+      return {
+        ok: false as const,
+        error: "Notificarea e preluată de alt chelner.",
+      };
+    }
   }
 
   if (notif.type === "check_requested" && notif.table_session_id) {

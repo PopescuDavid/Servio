@@ -46,6 +46,9 @@ import type {
   StaffTable,
 } from "@/lib/staff/notifications";
 import type { SessionBill } from "@/lib/orders/session-bill";
+import type { Database } from "@/lib/database.types";
+
+type MemberRole = Database["public"]["Enums"]["member_role"];
 
 type Props = {
   restaurantId: string;
@@ -55,6 +58,13 @@ type Props = {
   // bar leg of each order from this view. The cards expose a "Bar gata"
   // tap target so the workflow stays in one screen.
   hasBarStaff: boolean;
+  // Identity of the person looking at the floor. Used to enforce
+  // claim ownership in the UI — a card claimed by waiter A must not
+  // expose its serve / resolve actions to waiter B. Owner and manager
+  // are privileged supervisory roles and bypass the gate so they can
+  // step in if a waiter is unavailable.
+  currentUserId: string;
+  currentUserRole: MemberRole;
 };
 
 // Pleasant chime synthesized on the fly — no asset bundle, no 404s.
@@ -170,6 +180,8 @@ export function FloorLive({
   initialNotifications,
   initialTables,
   hasBarStaff,
+  currentUserId,
+  currentUserRole,
 }: Props) {
   const router = useRouter();
   const [notifications, setNotifications] = useState(initialNotifications);
@@ -354,6 +366,8 @@ export function FloorLive({
         notifications={notifications}
         nowMs={now}
         hasBarStaff={hasBarStaff}
+        currentUserId={currentUserId}
+        currentUserRole={currentUserRole}
         onChanged={() => router.refresh()}
       />
 
@@ -401,11 +415,15 @@ function NotificationFeed({
   notifications,
   nowMs,
   hasBarStaff,
+  currentUserId,
+  currentUserRole,
   onChanged,
 }: {
   notifications: StaffNotification[];
   nowMs: number | null;
   hasBarStaff: boolean;
+  currentUserId: string;
+  currentUserRole: MemberRole;
   onChanged: () => void;
 }) {
   if (notifications.length === 0) {
@@ -450,6 +468,8 @@ function NotificationFeed({
             notification={n}
             nowMs={nowMs}
             hasBarStaff={hasBarStaff}
+            currentUserId={currentUserId}
+            currentUserRole={currentUserRole}
             onChanged={onChanged}
           />
         ))}
@@ -462,6 +482,8 @@ function NotificationCard({
   notification: n,
   nowMs,
   hasBarStaff,
+  currentUserId,
+  currentUserRole,
   onChanged,
 }: {
   notification: StaffNotification;
@@ -469,6 +491,8 @@ function NotificationCard({
   // `now` state. Elapsed-time label is hidden until the client takes over.
   nowMs: number | null;
   hasBarStaff: boolean;
+  currentUserId: string;
+  currentUserRole: MemberRole;
   onChanged: () => void;
 }) {
   const [busy, startTransition] = useTransition();
@@ -626,15 +650,22 @@ function NotificationCard({
   const barServedEff = ready.barServed || barServedLocal;
 
   // Claim gate: a waiter must Preiau the order before they can act on
-  // any station pill. This enforces ownership / accountability — only
-  // the person who took responsibility for the table closes its legs.
+  // any station pill, AND only the person who claimed it may act on
+  // its actions. Without the second half of that rule (the bug we're
+  // fixing), a second waiter could close someone else's table the
+  // moment after the first one tapped Preiau. Owner / manager bypass
+  // the gate because they're supervisory roles — they need to step in
+  // if a waiter dropped their phone mid-service.
   //
   // Note: `n.status` transitions pending → claimed once the waiter taps
   // Preiau, so we must NOT also require `isPending` here — that'd lock
   // the pills the moment after claim. The active feed only ever
   // contains pending+claimed rows (resolved ones are filtered upstream).
   const isClaimed = !!n.claimedBy;
-  const serveAllowed = isClaimed;
+  const isClaimer = isClaimed && n.claimedBy === currentUserId;
+  const isPrivileged = currentUserRole !== "waiter";
+  const canActOnClaim = isClaimer || isPrivileged;
+  const serveAllowed = isClaimed && canActOnClaim;
 
   return (
     <article
@@ -774,8 +805,14 @@ function NotificationCard({
           ) : null}
 
           {n.status === "claimed" ? (
-            <p className="text-fine text-action-on-dark mt-1 truncate">
-              Preluat (#{n.claimedByEmail})
+            <p
+              className={`text-fine mt-1 truncate ${
+                isClaimer ? "text-action-on-dark" : "text-white/55"
+              }`}
+            >
+              {isClaimer
+                ? "Preluat de tine"
+                : `Preluat de #${n.claimedByEmail}`}
             </p>
           ) : null}
 
@@ -882,8 +919,15 @@ function NotificationCard({
         {/* Resolve action only for non-order notifications (the bill
             request "Cere nota"). Order cards close via the green
             banner-button above, which is gated on full readiness — no
-            chance of accidentally dismissing food that isn't ready. */}
-        {!isPlaced && n.type !== "order_ready" ? (
+            chance of accidentally dismissing food that isn't ready.
+
+            Same claim-ownership gate as the station pills: if another
+            waiter has the claim, this button is hidden so they don't
+            close the bill under the claimer's nose. Owner / manager
+            still see it (canActOnClaim true via the privileged path). */}
+        {!isPlaced &&
+        n.type !== "order_ready" &&
+        (!isClaimed || canActOnClaim) ? (
           <button
             type="button"
             disabled={busy}

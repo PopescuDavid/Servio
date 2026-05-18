@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 
 import { FloorLive } from "@/components/staff/FloorLive";
 import { PushSetup } from "@/components/staff/PushSetup";
-import { getActiveMembership } from "@/lib/auth/current";
+import { getActiveMembership, getCurrentUser } from "@/lib/auth/current";
 import {
   listActiveNotifications,
   listTablesWithPending,
@@ -14,8 +14,11 @@ export const dynamic = "force-dynamic";
 const FLOOR_ROLES = new Set(["owner", "manager", "waiter"]);
 
 export default async function FloorPage() {
-  const active = await getActiveMembership();
-  if (!active) redirect("/dashboard/no-access");
+  const [active, user] = await Promise.all([
+    getActiveMembership(),
+    getCurrentUser(),
+  ]);
+  if (!active || !user) redirect("/dashboard/no-access");
   if (!FLOOR_ROLES.has(active.role)) redirect("/dashboard");
 
   const supabase = createClient();
@@ -52,6 +55,8 @@ export default async function FloorPage() {
         initialNotifications={notifications}
         initialTables={tables}
         hasBarStaff={hasBarStaff}
+        currentUserId={user.id}
+        currentUserRole={active.role}
       />
     </div>
   );
