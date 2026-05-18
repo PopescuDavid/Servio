@@ -8,7 +8,9 @@ export default function DashboardLayout({
   return (
     <div className="min-h-screen bg-parchment">
       <DashboardTopBar />
-      <main className="px-10 py-12 max-w-grid mx-auto">{children}</main>
+      <main className="px-4 sm:px-6 lg:px-10 py-6 sm:py-10 lg:py-12 max-w-grid mx-auto">
+        {children}
+      </main>
     </div>
   );
 }

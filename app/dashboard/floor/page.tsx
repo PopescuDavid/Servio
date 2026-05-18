@@ -32,7 +32,7 @@ export default async function FloorPage() {
   ]);
 
   return (
-    <div className="min-h-[calc(100vh-44px)] flex flex-col">
+    <div className="min-h-[calc(100vh-64px)] flex flex-col">
       <div className="px-4 sm:px-6 pt-5 pb-3 border-b border-white/10 flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
           <p className="text-fine uppercase tracking-wider text-white/50">

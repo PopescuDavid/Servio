@@ -1133,7 +1133,7 @@ function TableTile({
       }`}
     >
       <div className="flex items-start justify-between gap-1 min-w-0">
-        <span className="text-tagline font-display font-semibold tracking-tight truncate">
+        <span className="text-tagline font-display font-semibold tracking-tight truncate max-w-full">
           {table.code}
         </span>
         {alerting ? (

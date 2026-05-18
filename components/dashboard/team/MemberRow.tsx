@@ -31,8 +31,22 @@ export function MemberRow({
 }) {
   const isOwner = member.role === "owner";
 
+  // Owner rows have zero actions, so we can keep them as a single line.
+  // Non-owner rows on mobile let the actions wrap below the email — the
+  // role select alone is ~110px which doesn't fit next to a long email
+  // on a 360px viewport, and crowding "Retrimite"/"Șterge" after it
+  // pushed the email into a 2-char truncation.
+  const hasActions = !isSelf && !isOwner;
+
   return (
-    <li className="flex items-center gap-3 px-4 sm:px-5 py-3 min-w-0">
+    <li
+      className={
+        "flex gap-3 px-4 sm:px-5 py-3 min-w-0 " +
+        (hasActions
+          ? "flex-col sm:flex-row sm:items-center"
+          : "items-center")
+      }
+    >
       <div className="flex-1 min-w-0">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0">
           <span className="text-body text-ink truncate">{member.email}</span>
@@ -60,60 +74,64 @@ export function MemberRow({
         </p>
       </div>
 
-      {!isSelf && !isOwner ? (
-        <form action={changeMemberRole}>
-          <input type="hidden" name="member_id" value={member.id} />
-          <select
-            name="role"
-            defaultValue={member.role}
-            onChange={(e) => {
-              if (member.role !== e.target.value) {
-                e.currentTarget.form?.requestSubmit();
-              }
-            }}
-            className="h-9 px-2 text-caption rounded-sm border border-hairline bg-canvas focus:outline-none focus:border-action"
-          >
-            <option value="manager">Manager</option>
-            <option value="waiter">Chelner</option>
-            <option value="kitchen">Bucătărie</option>
-            <option value="bar">Bar</option>
-          </select>
-        </form>
-      ) : null}
+      {hasActions || (member.invitedNotConfirmed && !isSelf) ? (
+        <div className="flex items-center gap-2 flex-wrap">
+          {hasActions ? (
+            <form action={changeMemberRole}>
+              <input type="hidden" name="member_id" value={member.id} />
+              <select
+                name="role"
+                defaultValue={member.role}
+                onChange={(e) => {
+                  if (member.role !== e.target.value) {
+                    e.currentTarget.form?.requestSubmit();
+                  }
+                }}
+                className="h-9 px-2 text-caption rounded-sm border border-hairline bg-canvas focus:outline-none focus:border-action"
+              >
+                <option value="manager">Manager</option>
+                <option value="waiter">Chelner</option>
+                <option value="kitchen">Bucătărie</option>
+                <option value="bar">Bar</option>
+              </select>
+            </form>
+          ) : null}
 
-      {member.invitedNotConfirmed && !isSelf ? (
-        <form action={resendInvite}>
-          <input type="hidden" name="email" value={member.email} />
-          <button
-            type="submit"
-            className="text-fine text-action hover:underline px-2"
-          >
-            Retrimite
-          </button>
-        </form>
-      ) : null}
+          {member.invitedNotConfirmed && !isSelf ? (
+            <form action={resendInvite}>
+              <input type="hidden" name="email" value={member.email} />
+              <button
+                type="submit"
+                className="text-fine text-action hover:underline px-2 h-9"
+              >
+                Retrimite
+              </button>
+            </form>
+          ) : null}
 
-      {!isSelf && !isOwner ? (
-        <form
-          action={removeMember}
-          onSubmit={(e) => {
-            if (
-              !window.confirm(
-                `Ștergi ${member.email} din echipă? Contul lor rămâne, doar pierde accesul la acest restaurant.`
-              )
-            ) {
-              e.preventDefault();
-            }
-          }}
-        >
-          <input type="hidden" name="member_id" value={member.id} />
-          <button
-            type="submit"
-            className="text-fine text-[#b8331d] hover:underline px-2"
-          >
-            Șterge
-          </button>
-        </form>
+          {hasActions ? (
+            <form
+              action={removeMember}
+              onSubmit={(e) => {
+                if (
+                  !window.confirm(
+                    `Ștergi ${member.email} din echipă? Contul lor rămâne, doar pierde accesul la acest restaurant.`
+                  )
+                ) {
+                  e.preventDefault();
+                }
+              }}
+            >
+              <input type="hidden" name="member_id" value={member.id} />
+              <button
+                type="submit"
+                className="text-fine text-[#b8331d] hover:underline px-2 h-9"
+              >
+                Șterge
+              </button>
+            </form>
+          ) : null}
+        </div>
       ) : null}
     </li>
   );
