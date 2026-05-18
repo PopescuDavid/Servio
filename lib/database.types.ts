@@ -1162,6 +1162,32 @@ export type Database = {
         }
         Returns: string
       }
+      merge_notification_ready: {
+        Args: {
+          p_restaurant_id: string
+          p_order_id: string
+          p_station: string
+          p_ready_at: string
+          p_total_bani: number
+          p_item_count: number
+          p_order_fully_ready: boolean
+        }
+        Returns: string | null
+      }
+      merge_notification_served: {
+        Args: {
+          p_restaurant_id: string
+          p_order_id: string
+          p_station: string
+          p_served_at: string
+          p_user_id: string
+        }
+        Returns: {
+          notification_id: string | null
+          fully_served: boolean
+          was_resolved: boolean
+        }[]
+      }
       settle_table: {
         Args: { p_actor_user_id: string; p_session_id: string }
         Returns: undefined

@@ -28,7 +28,40 @@ export type OptionRow = {
   id: string;
   item_id: string;
   name: string;
+  // kind = 'single' means the diner picks at most one choice (radio).
+  // kind = 'multi'  allows zero or more (checkboxes).
+  kind: "single" | "multi";
+  // is_required forces at least one selection from this group.
+  is_required: boolean;
 };
+
+// Distinguishes "this item can't be ordered" from "you submitted an
+// invalid option set for it". The former wants the diner to remove the
+// line; the latter wants them to reopen the configurator and reconfigure.
+export type RejectionReason =
+  | "missing"
+  | "cross_tenant"
+  | "unavailable"
+  | "invalid_choice"
+  | "duplicate_choice"
+  | "missing_required_option"
+  | "single_select_violated";
+
+export type RejectedLine = {
+  itemId: string;
+  reason: RejectionReason;
+};
+
+const OPTION_REASONS = new Set<RejectionReason>([
+  "invalid_choice",
+  "duplicate_choice",
+  "missing_required_option",
+  "single_select_violated",
+]);
+
+export function isOptionRejection(r: RejectedLine): boolean {
+  return OPTION_REASONS.has(r.reason);
+}
 
 export type ChoiceRow = {
   id: string;
@@ -107,23 +140,23 @@ function isUuid(v: string): boolean {
 }
 
 // Recompute server-side. Returns the validated lines (with prices recomputed
-// from the DB) and a `rejected` array of cart lines whose item is unavailable
-// or no longer belongs to this restaurant. Callers decide how to surface
-// the rejection.
+// from the DB) and a `rejected` array of cart lines whose item is unavailable,
+// cross-tenant, or whose options are missing/duplicated/over-picked.
+// Callers decide how to surface the rejection — see isOptionRejection.
 export function recomputeLines(
   cart: IncomingLine[],
   itemsById: Map<string, ItemRow>,
   optionsByItem: Map<string, OptionRow[]>,
   choicesByOption: Map<string, ChoiceRow[]>,
   restaurantId: string
-): { validated: ValidatedLine[]; rejected: { itemId: string; reason: string }[] } {
+): { validated: ValidatedLine[]; rejected: RejectedLine[] } {
   const validated: ValidatedLine[] = [];
-  const rejected: { itemId: string; reason: string }[] = [];
+  const rejected: RejectedLine[] = [];
 
   for (const line of cart) {
     const item = itemsById.get(line.itemId);
     if (!item) {
-      rejected.push({ itemId: line.itemId, reason: "inexistent" });
+      rejected.push({ itemId: line.itemId, reason: "missing" });
       continue;
     }
     if (item.restaurant_id !== restaurantId) {
@@ -132,7 +165,15 @@ export function recomputeLines(
       continue;
     }
     if (!item.is_available) {
-      rejected.push({ itemId: line.itemId, reason: "indisponibil" });
+      rejected.push({ itemId: line.itemId, reason: "unavailable" });
+      continue;
+    }
+
+    // No duplicate choiceIds in the same line. For multi-select groups, the
+    // UI only emits each box-checked id once; a duplicate here means a
+    // tampered client trying to double-charge an add-on by repeating it.
+    if (new Set(line.choiceIds).size !== line.choiceIds.length) {
+      rejected.push({ itemId: line.itemId, reason: "duplicate_choice" });
       continue;
     }
 
@@ -166,7 +207,32 @@ export function recomputeLines(
       });
     }
     if (badChoice) {
-      rejected.push({ itemId: line.itemId, reason: "opțiune invalidă" });
+      rejected.push({ itemId: line.itemId, reason: "invalid_choice" });
+      continue;
+    }
+
+    // Enforce per-group rules:
+    //   is_required → at least one selection from the group
+    //   kind=single → at most one selection from the group
+    // The configurator is the UX gate; this is the server's truth.
+    const countByOption = new Map<string, number>();
+    for (const s of selections) {
+      countByOption.set(s.optionId, (countByOption.get(s.optionId) ?? 0) + 1);
+    }
+    let groupViolation: RejectionReason | null = null;
+    for (const opt of itemOptions) {
+      const count = countByOption.get(opt.id) ?? 0;
+      if (opt.is_required && count === 0) {
+        groupViolation = "missing_required_option";
+        break;
+      }
+      if (opt.kind === "single" && count > 1) {
+        groupViolation = "single_select_violated";
+        break;
+      }
+    }
+    if (groupViolation) {
+      rejected.push({ itemId: line.itemId, reason: groupViolation });
       continue;
     }
 

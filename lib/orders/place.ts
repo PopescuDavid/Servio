@@ -29,6 +29,7 @@ import { sendPushToRestaurant } from "@/lib/staff/push";
 
 import {
   computeOrderTotals,
+  isOptionRejection,
   recomputeLines,
   validateCartShape,
   type IncomingLine,
@@ -64,10 +65,14 @@ export type PlaceOrderResult =
         | "BELOW_MIN"
         | "EMPTY_CART"
         | "ITEMS_UNAVAILABLE"
+        | "INVALID_OPTIONS"
         | "INTERNAL";
       message: string;
       // For ITEMS_UNAVAILABLE — itemIds that the diner should remove/refresh.
       unavailableItemIds?: string[];
+      // For INVALID_OPTIONS — itemIds the diner should reopen and reconfigure
+      // (required group missing, single-select group over-picked, etc).
+      invalidOptionItemIds?: string[];
     };
 
 const DEDUPE_WINDOW_SECONDS = 5;
@@ -185,7 +190,7 @@ export async function placeOrder(
       .in("id", itemIds),
     admin
       .from("item_options")
-      .select("id, item_id, name")
+      .select("id, item_id, name, kind, is_required")
       .in("item_id", itemIds),
     // choices are filtered by their parent item_option_id after we have the
     // options list. Pull them all at once to save a round-trip.
@@ -219,7 +224,13 @@ export async function placeOrder(
   const optionsByItem = new Map<string, OptionRow[]>();
   for (const o of optsResult.data ?? []) {
     const list = optionsByItem.get(o.item_id) ?? [];
-    list.push({ id: o.id, item_id: o.item_id, name: o.name });
+    list.push({
+      id: o.id,
+      item_id: o.item_id,
+      name: o.name,
+      kind: o.kind,
+      is_required: o.is_required,
+    });
     optionsByItem.set(o.item_id, list);
   }
   const choicesByOption = new Map<string, ChoiceRow[]>();
@@ -243,18 +254,33 @@ export async function placeOrder(
     restaurantId
   );
 
-  if (validated.length === 0) {
-    return {
-      ok: false,
-      code: "ITEMS_UNAVAILABLE",
-      message:
-        "Niciun produs din coș nu mai este disponibil. Reîmprospătează meniul.",
-      unavailableItemIds: rejected.map((r) => r.itemId),
-    };
-  }
+  // Partition rejections so the diner gets the right next step: either
+  // "remove items" (unavailable / missing / cross-tenant) or "reopen and
+  // reconfigure" (required group missing, single-select over-picked,
+  // bad/duplicate choice id). Option errors take priority because they're
+  // recoverable in-place without losing the line.
   if (rejected.length > 0) {
-    // Some lines died. Fail the whole order — the diner needs to know what
-    // changed and confirm again. Partial commits are confusing.
+    const optionRejects = rejected.filter(isOptionRejection);
+    if (optionRejects.length > 0) {
+      return {
+        ok: false,
+        code: "INVALID_OPTIONS",
+        message:
+          "Unele produse au opțiuni invalide. Deschide-le din nou și alege opțiunile corecte.",
+        invalidOptionItemIds: optionRejects.map((r) => r.itemId),
+      };
+    }
+    if (validated.length === 0) {
+      return {
+        ok: false,
+        code: "ITEMS_UNAVAILABLE",
+        message:
+          "Niciun produs din coș nu mai este disponibil. Reîmprospătează meniul.",
+        unavailableItemIds: rejected.map((r) => r.itemId),
+      };
+    }
+    // Partial unavailable — fail the whole order so the diner sees exactly
+    // what changed. Partial commits are confusing.
     return {
       ok: false,
       code: "ITEMS_UNAVAILABLE",

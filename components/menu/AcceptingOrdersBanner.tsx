@@ -11,10 +11,12 @@ export function AcceptingOrdersBanner() {
   const { t } = useLocale();
 
   return (
-    <div className="bg-[#1d1d1f] text-white px-6 py-3 text-center">
-      <div className="text-body font-semibold">{t("not_accepting_orders")}</div>
-      <div className="text-caption text-white/75 mt-0.5">
-        {t("not_accepting_orders_sub")}
+    <div className="bg-[#1d1d1f] text-white py-3">
+      <div className="max-w-grid mx-auto px-4 sm:px-6 lg:px-10 text-center">
+        <div className="text-body font-semibold">{t("not_accepting_orders")}</div>
+        <div className="text-caption text-white/75 mt-0.5">
+          {t("not_accepting_orders_sub")}
+        </div>
       </div>
     </div>
   );

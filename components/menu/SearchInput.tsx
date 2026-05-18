@@ -25,7 +25,7 @@ export function SearchInput({ value, onChange, onClose }: Props) {
 
   return (
     <div
-      className="sticky top-[112px] z-[850] px-4 sm:px-6 py-3"
+      className="sticky top-[112px] z-[850] px-4 sm:px-6 lg:px-10 py-3"
       style={{
         background: "rgba(255,255,255,0.92)",
         backdropFilter: "saturate(180%) blur(20px)",

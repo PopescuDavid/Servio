@@ -346,7 +346,10 @@ export function FloorLive({
   );
 
   return (
-    <div className="flex-1 flex flex-col gap-6 px-4 sm:px-6 py-5">
+    <div
+      className="flex-1 flex flex-col gap-6 px-4 sm:px-6 pt-5"
+      style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom))" }}
+    >
       <NotificationFeed
         notifications={notifications}
         nowMs={now}
@@ -673,8 +676,8 @@ function NotificationCard({
         </div>
 
         <div className="flex-1 min-w-0">
-          <div className="flex items-baseline gap-2 flex-wrap">
-            <h4 className="text-body font-semibold">
+          <div className="flex items-baseline gap-2 flex-wrap min-w-0">
+            <h4 className="text-body font-semibold min-w-0 break-words">
               Masa {n.tableCode}
               {n.tableLabel ? (
                 <span className="text-white/50 font-normal ml-2">
@@ -683,7 +686,7 @@ function NotificationCard({
               ) : null}
             </h4>
             <span
-              className={`text-fine tabular-nums ${
+              className={`text-fine tabular-nums shrink-0 ${
                 isUrgent ? "text-[#ff8a72]" : "text-white/50"
               }`}
             >
@@ -771,13 +774,13 @@ function NotificationCard({
           ) : null}
 
           {n.status === "claimed" ? (
-            <p className="text-fine text-action-on-dark mt-1">
+            <p className="text-fine text-action-on-dark mt-1 truncate">
               Preluat (#{n.claimedByEmail})
             </p>
           ) : null}
 
           {errorMsg ? (
-            <p className="text-fine text-[#ff8a72] mt-1">{errorMsg}</p>
+            <p className="text-fine text-[#ff8a72] mt-1 break-words">{errorMsg}</p>
           ) : null}
         </div>
       </div>
@@ -821,23 +824,7 @@ function NotificationCard({
         const barNeedsWaiterTap =
           !hasBarStaff && !ready.bar && !barClosedLocal && ready.barInOrder;
         return (
-          <div
-            className={`mt-3 grid gap-2 ${
-              showKitchen && showBar ? "grid-cols-2" : "grid-cols-1"
-            }`}
-          >
-            {showKitchen ? (
-              <StationPill
-                station="kitchen"
-                ready={ready.kitchen}
-                onServe={
-                  ready.kitchen && serveAllowed
-                    ? () => serveStation("kitchen")
-                    : null
-                }
-                busy={busy}
-              />
-            ) : null}
+          <div className="mt-3 grid grid-cols-1 gap-2">
             {showBar ? (
               <StationPill
                 station="bar"
@@ -851,6 +838,18 @@ function NotificationCard({
                 tapToReady={
                   barNeedsWaiterTap && serveAllowed && !!orderId
                     ? closeBarLeg
+                    : null
+                }
+                busy={busy}
+              />
+            ) : null}
+            {showKitchen ? (
+              <StationPill
+                station="kitchen"
+                ready={ready.kitchen}
+                onServe={
+                  ready.kitchen && serveAllowed
+                    ? () => serveStation("kitchen")
                     : null
                 }
                 busy={busy}
@@ -1031,14 +1030,14 @@ function StationPill({
         type="button"
         disabled={busy}
         onClick={onServe}
-        className="flex flex-col items-center justify-center gap-0.5 h-16 rounded-md bg-[#1f7a3a] hover:bg-[#1a6831] disabled:opacity-60 text-white active:scale-[0.98] transition-transform"
+        className="flex flex-col items-center justify-center gap-1 h-20 rounded-md bg-[#1f7a3a] hover:bg-[#1a6831] disabled:opacity-60 text-white active:scale-[0.98] transition-transform"
         title={`Apasă după ce servești ${label.toLowerCase()}`}
       >
-        <span className="font-display font-semibold uppercase tracking-wider text-caption flex items-center gap-1.5 leading-none">
-          <Check size={18} strokeWidth={2.75} />
+        <span className="font-display font-semibold uppercase tracking-wider text-body flex items-center gap-2 leading-none">
+          <Check size={22} strokeWidth={2.75} />
           {label} gata
         </span>
-        <span className="text-fine text-white/80 uppercase tracking-wider leading-none">
+        <span className="text-caption text-white/85 uppercase tracking-wider leading-none">
           apasă după ce servești
         </span>
       </button>
@@ -1049,9 +1048,9 @@ function StationPill({
   // "this is ready" without offering the serve action prematurely.
   if (ready) {
     return (
-      <div className="flex items-center justify-center gap-2 h-16 rounded-md bg-[#1f7a3a]/25 border-2 border-[#1f7a3a]/60 text-[#9ce0b3]">
-        <Check size={20} strokeWidth={2.75} />
-        <span className="font-display font-semibold uppercase tracking-wider text-caption">
+      <div className="flex items-center justify-center gap-2 h-20 rounded-md bg-[#1f7a3a]/25 border-2 border-[#1f7a3a]/60 text-[#9ce0b3]">
+        <Check size={24} strokeWidth={2.75} />
+        <span className="font-display font-semibold uppercase tracking-wider text-body">
           {label} gata
         </span>
       </div>
@@ -1065,14 +1064,14 @@ function StationPill({
         type="button"
         disabled={busy}
         onClick={tapToReady}
-        className="flex flex-col items-center justify-center gap-0.5 h-16 rounded-md bg-[#f6c453]/15 border-2 border-[#f6c453]/55 text-[#f6c453] disabled:opacity-60 hover:bg-[#f6c453]/25 active:scale-[0.98] transition-transform"
+        className="flex flex-col items-center justify-center gap-1 h-20 rounded-md bg-[#f6c453]/15 border-2 border-[#f6c453]/55 text-[#f6c453] disabled:opacity-60 hover:bg-[#f6c453]/25 active:scale-[0.98] transition-transform"
         title="Apasă când iei băuturile"
       >
-        <span className="font-display font-semibold uppercase tracking-wider text-caption flex items-center gap-1.5 leading-none">
-          <StationIcon size={18} strokeWidth={1.75} />
+        <span className="font-display font-semibold uppercase tracking-wider text-body flex items-center gap-2 leading-none">
+          <StationIcon size={22} strokeWidth={1.75} />
           Apasă · {label}
         </span>
-        <span className="text-fine text-[#f6c453]/80 uppercase tracking-wider leading-none">
+        <span className="text-caption text-[#f6c453]/85 uppercase tracking-wider leading-none">
           când iei băuturile
         </span>
       </button>
@@ -1082,12 +1081,12 @@ function StationPill({
   // No-bartender bar but locked (no claim): yellow display only.
   if (needsBarTap) {
     return (
-      <div className="flex items-center justify-center gap-2 h-16 rounded-md bg-[#f6c453]/10 border-2 border-[#f6c453]/40 text-[#f6c453]/85">
-        <StationIcon size={20} strokeWidth={1.75} />
-        <span className="font-display font-semibold uppercase tracking-wider text-caption">
+      <div className="flex items-center justify-center gap-2 h-20 rounded-md bg-[#f6c453]/10 border-2 border-[#f6c453]/40 text-[#f6c453]/85">
+        <StationIcon size={24} strokeWidth={1.75} />
+        <span className="font-display font-semibold uppercase tracking-wider text-body">
           {label}
         </span>
-        <span className="text-fine text-[#f6c453]/65 normal-case tracking-normal font-normal">
+        <span className="text-caption text-[#f6c453]/70 normal-case tracking-normal font-normal">
           de ridicat
         </span>
       </div>
@@ -1096,12 +1095,12 @@ function StationPill({
 
   // Pending: gray, inert, just status.
   return (
-    <div className="flex items-center justify-center gap-2 h-16 rounded-md bg-white/[0.04] border-2 border-white/10 text-white/55">
-      <Clock size={20} strokeWidth={1.75} />
-      <span className="font-display font-semibold uppercase tracking-wider text-caption">
+    <div className="flex items-center justify-center gap-2 h-20 rounded-md bg-white/[0.04] border-2 border-white/10 text-white/55">
+      <Clock size={24} strokeWidth={1.75} />
+      <span className="font-display font-semibold uppercase tracking-wider text-body">
         {label}
       </span>
-      <span className="text-fine text-white/40 normal-case tracking-normal font-normal">
+      <span className="text-caption text-white/45 normal-case tracking-normal font-normal">
         pregătește
       </span>
     </div>
@@ -1133,24 +1132,24 @@ function TableTile({
             : "bg-white/[0.04] border-white/10 hover:bg-white/[0.07]"
       }`}
     >
-      <div className="flex items-start justify-between gap-1">
-        <span className="text-tagline font-display font-semibold tracking-tight">
+      <div className="flex items-start justify-between gap-1 min-w-0">
+        <span className="text-tagline font-display font-semibold tracking-tight truncate">
           {table.code}
         </span>
         {alerting ? (
-          <span className="inline-block size-2 rounded-full bg-[#ff8a72] animate-ping-slow" />
+          <span className="shrink-0 inline-block size-2 rounded-full bg-[#ff8a72] animate-ping-slow" />
         ) : null}
       </div>
       {hasBill ? (
-        <div className="text-fine text-white">
-          <div className="font-semibold tabular-nums">
+        <div className="text-fine text-white min-w-0">
+          <div className="font-semibold tabular-nums truncate">
             {(table.currentBillBani / 100).toLocaleString("ro-RO", {
               minimumFractionDigits: 2,
               maximumFractionDigits: 2,
             })}{" "}
             lei
           </div>
-          <div className="text-white/60">
+          <div className="text-white/60 truncate">
             {table.orderCount} {table.orderCount === 1 ? "comandă" : "comenzi"}
           </div>
         </div>
@@ -1313,13 +1312,16 @@ function TableActionSheet({
         onClick={onClose}
         className="absolute inset-0 bg-black/50"
       />
-      <div className="relative bg-[#1d1d1f] text-white w-full sm:max-w-[520px] rounded-t-lg sm:rounded-lg p-5 sm:p-6 shadow-product max-h-[92vh] overflow-y-auto">
+      <div
+        className="relative bg-[#1d1d1f] text-white w-full sm:max-w-[520px] rounded-t-lg sm:rounded-lg p-5 sm:p-6 shadow-product max-h-[92vh] overflow-y-auto"
+        style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom))" }}
+      >
         <div className="flex items-start justify-between gap-3">
-          <div>
+          <div className="min-w-0 flex-1">
             {/* Rendered as <div> instead of <h3> so it doesn't inherit the
                 global heading color (#1d1d1f) and disappear on the dark
                 sheet background. */}
-            <div className="text-tagline font-display font-semibold text-white">
+            <div className="text-tagline font-display font-semibold text-white break-words">
               Masa {table.code}
               {table.label ? (
                 <span className="text-white/55 font-normal ml-2">
@@ -1339,7 +1341,7 @@ function TableActionSheet({
             type="button"
             onClick={onClose}
             aria-label="Închide"
-            className="w-9 h-9 rounded-full flex items-center justify-center text-white/60 hover:bg-white/10"
+            className="shrink-0 w-11 h-11 rounded-full flex items-center justify-center text-white/60 hover:bg-white/10"
           >
             <X size={18} strokeWidth={1.75} />
           </button>

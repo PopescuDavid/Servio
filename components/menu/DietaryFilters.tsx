@@ -74,7 +74,7 @@ export function DietaryFilters({ active, onToggle, onClear, allItems }: Props) {
 
   return (
     <div className="bg-canvas border-b border-hairline/70">
-      <div className="max-w-grid mx-auto px-4 sm:px-6 py-3 flex items-center gap-2 overflow-x-auto"
+      <div className="max-w-grid mx-auto px-4 sm:px-6 lg:px-10 py-3 flex items-center gap-2 overflow-x-auto"
            style={{ scrollbarWidth: "none" }}>
         <span className="text-[11px] uppercase tracking-[0.18em] font-semibold text-ink-muted/80 mr-1 shrink-0">
           {t("filters")}

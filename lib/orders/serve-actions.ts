@@ -80,92 +80,43 @@ export async function markStationServed(
     .select("id");
   if (itemsErr) return { ok: false, error: itemsErr.message };
 
-  // 2) Patch the active notification's payload + resolve if last.
+  // 2) Race-safe atomic patch + resolve-if-last via Postgres-side jsonb
+  //    merge (migration 0024). The old read-merge-write pattern lost a
+  //    station flag when kitchen and bar served within the same RTT.
+  //    The "all stations served?" decision is now computed inside the
+  //    RPC from the post-merge payload so we don't re-introduce a
+  //    read-then-write race for the resolve transition.
   const admin = createAdminClient();
-  const { data: existingNotif } = await admin
-    .from("notifications")
-    .select("id, payload, claimed_by, claimed_at")
-    .eq("restaurant_id", active.restaurant_id)
-    .in("type", ["order_placed", "order_ready"])
-    .in("status", ["pending", "claimed"])
-    .filter("payload->>order_id", "eq", orderId)
-    .maybeSingle();
-
-  if (!existingNotif?.id) {
-    // Notification already gone (e.g., a sibling tap resolved it).
-    // The items update above is still valuable for analytics.
-    revalidatePath("/dashboard/floor");
-    return {
-      ok: true,
-      affected: itemsUpdated?.length ?? 0,
-      orderFullyServed: true,
-    };
-  }
-
-  const prev = (existingNotif.payload as Record<string, unknown>) ?? {};
-
-  // Compute what "fully served" means for THIS order. We trust the
-  // station counts seeded by place.ts. If they're missing (very old
-  // payloads), fall back to "all stations the payload reports as
-  // existing" — never block resolution on missing metadata.
-  const kitchenCount =
-    typeof prev.kitchen_count === "number" ? prev.kitchen_count : NaN;
-  const barCount = typeof prev.bar_count === "number" ? prev.bar_count : NaN;
-  const kitchenInOrder = Number.isFinite(kitchenCount)
-    ? kitchenCount > 0
-    : prev.kitchen_ready === true || prev.kitchen_served === true;
-  const barInOrder = Number.isFinite(barCount)
-    ? barCount > 0
-    : prev.bar_ready === true || prev.bar_served === true;
-
-  const kitchenServed =
-    station === "kitchen" || prev.kitchen_served === true;
-  const barServed = station === "bar" || prev.bar_served === true;
-
-  const allServed =
-    (!kitchenInOrder || kitchenServed) && (!barInOrder || barServed);
-
-  const merged: Record<string, unknown> = {
-    ...prev,
-    [`${station}_ready`]: true,
-    [`${station}_ready_at`]: prev[`${station}_ready_at`] ?? nowIso,
-    [`${station}_served`]: true,
-    [`${station}_served_at`]: nowIso,
-  };
-
-  const patch: Record<string, unknown> = { payload: merged };
-  if (allServed) {
-    patch.status = "resolved";
-    patch.resolved_at = nowIso;
-    patch.resolved_by = userId;
-    // The CHECK constraint requires claimed_* to be set on any
-    // non-pending row. Fill them in if the waiter served straight from
-    // an unclaimed notification (skipped the Preiau step).
-    if (!existingNotif.claimed_by) {
-      patch.claimed_by = userId;
-      patch.claimed_at = nowIso;
+  const { data: rows, error: mergeErr } = await admin.rpc(
+    "merge_notification_served",
+    {
+      p_restaurant_id: active.restaurant_id,
+      p_order_id: orderId,
+      p_station: station,
+      p_served_at: nowIso,
+      p_user_id: userId,
     }
-  }
-
-  const { error: patchErr } = await admin
-    .from("notifications")
-    .update(patch as never)
-    .eq("id", existingNotif.id);
-  if (patchErr) {
+  );
+  if (mergeErr) {
     // eslint-disable-next-line no-console
-    console.error("[markStationServed] notification patch failed", {
-      notificationId: existingNotif.id,
+    console.error("[markStationServed] merge_notification_served failed", {
       orderId,
       station,
-      error: patchErr,
+      error: mergeErr,
     });
-    return { ok: false, error: patchErr.message };
+    return { ok: false, error: mergeErr.message };
   }
+
+  const result = rows?.[0];
+  // null notification_id = the sibling tap resolved it first; report
+  // fully-served so the JS path returns cleanly. The items update above
+  // is still valuable for analytics.
+  const orderFullyServed = result?.fully_served ?? true;
 
   revalidatePath("/dashboard/floor");
   return {
     ok: true,
     affected: itemsUpdated?.length ?? 0,
-    orderFullyServed: allServed,
+    orderFullyServed,
   };
 }

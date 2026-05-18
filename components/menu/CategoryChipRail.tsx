@@ -192,7 +192,7 @@ export function CategoryChipRail({ chips, sectionIds }: Props) {
         scrollbarWidth: "none",
       }}
     >
-      <div className="flex items-center gap-1.5 px-4 sm:px-6 h-full whitespace-nowrap">
+      <div className="max-w-grid mx-auto flex items-center gap-1.5 px-4 sm:px-6 lg:px-10 h-full whitespace-nowrap">
         {chips.map((c) => {
           const isActive = c.id === activeId;
           const muted = c.visibleCount === 0;

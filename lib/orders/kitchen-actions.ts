@@ -175,63 +175,40 @@ export async function markOrderReadyAtStation(
     0
   );
 
-  // Try to UPDATE the active `order_placed` notification for this order
-  // first, instead of inserting a fresh card. The waiter has likely
-  // already tapped "Preiau" on it — piling a second row on their feed
-  // for the same physical order is exactly the bug this guards against.
-  //
-  // Only if no live order_placed notification exists (e.g., the waiter
-  // resolved it prematurely) AND the order is fully done do we fall
-  // back to inserting an order_ready row so the signal is not lost.
-  const stationFlagCol = station === "bar" ? "bar_ready" : "kitchen_ready";
+  // Race-safe atomic jsonb merge in Postgres (migration 0024). The old
+  // read-merge-write pattern lost a station flag when kitchen and bar
+  // closed within the same RTT; the new RPC composes onto the current
+  // committed payload so both stations' flags survive.
   const stationFlagAtCol =
     station === "bar" ? "bar_ready_at" : "kitchen_ready_at";
   const readyAtIso = new Date().toISOString();
 
-  const { data: existingNotif } = await admin
-    .from("notifications")
-    .select("id, payload")
-    .eq("restaurant_id", active.restaurant_id)
-    .eq("type", "order_placed")
-    .in("status", ["pending", "claimed"])
-    .filter("payload->>order_id", "eq", orderId)
-    .maybeSingle();
+  const { data: mergedNotifId, error: mergeErr } = await admin.rpc(
+    "merge_notification_ready",
+    {
+      p_restaurant_id: active.restaurant_id,
+      p_order_id: orderId,
+      p_station: station,
+      p_ready_at: readyAtIso,
+      p_total_bani: order.total_bani,
+      p_item_count: itemCount,
+      p_order_fully_ready: orderFullyReady,
+    }
+  );
+  if (mergeErr) {
+    // eslint-disable-next-line no-console
+    console.error("[markOrderReadyAtStation] merge_notification_ready failed", {
+      orderId,
+      station,
+      error: mergeErr,
+    });
+  }
 
-  if (existingNotif?.id) {
-    const prev = (existingNotif.payload as Record<string, unknown>) ?? {};
-    const merged: Record<string, unknown> = {
-      ...prev,
-      [stationFlagCol]: true,
-      [stationFlagAtCol]: readyAtIso,
-      total_bani: order.total_bani,
-      item_count: itemCount,
-    };
-    // Keep the legacy `ready` flag in sync — old clients that don't yet
-    // understand the per-station flags treat it as the all-done signal.
-    if (orderFullyReady) {
-      merged.ready = true;
-      merged.ready_at = readyAtIso;
-    }
-    // The typegen sees `payload` as the recursive Database `Json` union;
-    // a plain Record<string, unknown> isn't assignable. Cast at the
-    // call site — the merged shape is well-formed JSON by construction.
-    const { error: patchErr } = await admin
-      .from("notifications")
-      .update({ payload: merged as never })
-      .eq("id", existingNotif.id);
-    if (patchErr) {
-      // eslint-disable-next-line no-console
-      console.error("[markOrderReadyAtStation] notification patch failed", {
-        notificationId: existingNotif.id,
-        orderId,
-        station,
-        error: patchErr,
-      });
-    }
-  } else if (orderFullyReady) {
-    // Fallback only when fully ready — a half-ready order with no
-    // order_placed notification is too edge-case to invent a fresh
-    // card for; the push notification below still fires.
+  // Fallback only when fully ready AND no live order_placed notification
+  // existed (e.g., the waiter resolved it prematurely). A half-ready order
+  // with no order_placed notification is too edge-case to invent a fresh
+  // card for; the push notification below still fires.
+  if (!mergedNotifId && orderFullyReady) {
     const payload: Record<string, unknown> = {
       order_id: orderId,
       total_bani: order.total_bani,

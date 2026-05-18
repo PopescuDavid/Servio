@@ -41,7 +41,7 @@ export function HeroCover({ restaurantName, brandMark, tableCode }: Props) {
         }}
       />
 
-      <div className="max-w-grid mx-auto px-6 sm:px-10 pt-12 sm:pt-16 pb-14 sm:pb-20 text-center">
+      <div className="max-w-text mx-auto px-6 sm:px-10 pt-12 sm:pt-16 lg:pt-24 pb-14 sm:pb-20 lg:pb-24 text-center">
         <div className="text-[11px] uppercase tracking-[0.32em] text-ink/55 font-medium">
           {t("welcome_eyebrow")}
         </div>

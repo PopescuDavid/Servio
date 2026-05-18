@@ -56,8 +56,11 @@ export function OrderBar({
   return (
     <>
       {expanded ? (
-        <div className="fixed bottom-bar inset-x-0 z-[1400] bg-canvas border-t border-hairline shadow-product">
-          <div className="max-w-grid mx-auto px-4 sm:px-6 py-4 max-h-[60vh] overflow-y-auto">
+        <div
+          className="fixed inset-x-0 z-[1400] bg-canvas border-t border-hairline shadow-product"
+          style={{ bottom: "calc(64px + env(safe-area-inset-bottom))" }}
+        >
+          <div className="max-w-grid mx-auto px-4 sm:px-6 lg:px-10 py-4 max-h-[60vh] overflow-y-auto">
             <div className="text-caption font-semibold text-ink uppercase tracking-wider mb-3">
               {t("your_order")}
             </div>
@@ -154,10 +157,11 @@ export function OrderBar({
           WebkitBackdropFilter: "saturate(180%) blur(24px)",
           borderTop: "1px solid rgba(0,0,0,0.06)",
           boxShadow: "0 -8px 32px -16px rgba(0,0,0,0.22)",
+          paddingBottom: "env(safe-area-inset-bottom)",
         }}
       >
         {belowMin ? (
-          <div className="bg-amber-500/15 text-amber-900 text-caption px-4 sm:px-6 py-1.5 text-center">
+          <div className="bg-amber-500/15 text-amber-900 text-caption px-4 sm:px-6 lg:px-10 py-1.5 text-center">
             {t("min_order_below", {
               m: ((minOrderBani - total) / 100).toLocaleString("ro-RO", {
                 minimumFractionDigits: 2,
@@ -167,23 +171,23 @@ export function OrderBar({
           </div>
         ) : null}
         {errorMessage ? (
-          <div className="bg-[#fef0ee] text-[#b3261e] text-caption px-4 sm:px-6 py-1.5 text-center border-b border-[#f5c4bf]">
+          <div className="bg-[#fef0ee] text-[#b3261e] text-caption px-4 sm:px-6 lg:px-10 py-1.5 text-center border-b border-[#f5c4bf]">
             {errorMessage}
           </div>
         ) : null}
-        <div className="h-bar max-w-grid mx-auto flex items-center justify-between px-4 sm:px-6 gap-4">
+        <div className="h-bar max-w-grid mx-auto flex items-center justify-between px-4 sm:px-6 lg:px-10 gap-3 sm:gap-4">
           <button
             onClick={() => setExpanded((x) => !x)}
-            className="text-body text-ink flex items-center gap-2 group"
+            className="text-body text-ink flex items-center gap-2 group min-w-0 flex-1"
           >
-            <span className="relative flex items-center justify-center w-9 h-9 rounded-full bg-ink text-white text-caption font-semibold shadow-[0_4px_12px_-4px_rgba(0,0,0,0.35)]">
+            <span className="relative shrink-0 flex items-center justify-center w-9 h-9 rounded-full bg-ink text-white text-caption font-semibold shadow-[0_4px_12px_-4px_rgba(0,0,0,0.35)]">
               {items.reduce((a, x) => a + x.quantity, 0)}
             </span>
-            <span className="flex flex-col items-start leading-tight">
+            <span className="flex flex-col items-start leading-tight min-w-0">
               <span className="text-[11px] uppercase tracking-[0.16em] text-ink-muted font-medium">
                 {t("your_order")}
               </span>
-              <strong className="font-semibold text-ink">
+              <strong className="font-semibold text-ink truncate max-w-full">
                 {formatPrice(grandTotal)}
               </strong>
             </span>
@@ -191,13 +195,13 @@ export function OrderBar({
               <ChevronDown
                 size={14}
                 strokeWidth={1.75}
-                className="text-ink-muted ml-1"
+                className="text-ink-muted ml-1 shrink-0"
               />
             ) : (
               <ChevronUp
                 size={14}
                 strokeWidth={1.75}
-                className="text-ink-muted ml-1"
+                className="text-ink-muted ml-1 shrink-0"
               />
             )}
           </button>
@@ -205,7 +209,7 @@ export function OrderBar({
             disabled={placeDisabled || placing}
             onClick={onPlace}
             aria-busy={placing}
-            className="bg-ink text-white rounded-pill px-6 py-3 text-body font-semibold tracking-[-0.005em] shadow-[0_8px_22px_-8px_rgba(0,0,0,0.4)] hover:bg-ink-80 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="shrink-0 bg-ink text-white rounded-pill px-5 sm:px-6 py-3 text-body font-semibold tracking-[-0.005em] shadow-[0_8px_22px_-8px_rgba(0,0,0,0.4)] hover:bg-ink-80 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {placing ? "Se trimite…" : t("place_order")}
           </button>

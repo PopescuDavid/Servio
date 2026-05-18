@@ -33,16 +33,18 @@ export default async function FloorPage() {
 
   return (
     <div className="min-h-[calc(100vh-44px)] flex flex-col">
-      <div className="px-4 sm:px-6 pt-5 pb-3 border-b border-white/10 flex items-center justify-between gap-4">
-        <div className="min-w-0">
+      <div className="px-4 sm:px-6 pt-5 pb-3 border-b border-white/10 flex items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
           <p className="text-fine uppercase tracking-wider text-white/50">
             Sala
           </p>
-          <h2 className="text-tagline font-display font-semibold mt-0.5 truncate">
+          <h2 className="text-tagline font-display font-semibold mt-0.5 truncate text-white">
             {active.restaurant.name}
           </h2>
         </div>
-        <PushSetup />
+        <div className="shrink-0">
+          <PushSetup />
+        </div>
       </div>
 
       <FloorLive

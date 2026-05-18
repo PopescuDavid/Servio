@@ -43,6 +43,44 @@ async function requireFloorStaff() {
   return active;
 }
 
+// Translates the `settle_table:unserved_items` exception raised by the
+// SQL gate (migration 0023) into a friendly Romanian message that names
+// the exact counts of preparing / ready items. Returns null if the
+// supplied error isn't the unserved-items gate so the caller can keep
+// its existing handling.
+function formatSettleGateError(err: {
+  message?: string | null;
+  details?: string | null;
+}): string | null {
+  if (err.message !== "settle_table:unserved_items") return null;
+  let preparing = 0;
+  let ready = 0;
+  try {
+    const detail = JSON.parse(err.details ?? "{}") as {
+      preparing?: number;
+      ready?: number;
+    };
+    preparing = Number(detail.preparing ?? 0);
+    ready = Number(detail.ready ?? 0);
+  } catch {
+    // detail malformed — fall through; the generic suffix below still reads OK.
+  }
+  const parts: string[] = [];
+  if (ready > 0) {
+    parts.push(`${ready} ${ready === 1 ? "articol" : "articole"} de ridicat`);
+  }
+  if (preparing > 0) {
+    parts.push(
+      `${preparing} ${preparing === 1 ? "articol" : "articole"} în pregătire`
+    );
+  }
+  const suffix =
+    parts.length > 0
+      ? `: ${parts.join(" și ")}`
+      : " — mai sunt produse de servit";
+  return `Nu poți închide masa${suffix}. Marchează-le „servit" înainte.`;
+}
+
 // ---------- DINER ----------------------------------------------------------
 
 export async function requestCheck(formData: FormData) {
@@ -219,11 +257,20 @@ export async function resolveNotification(formData: FormData) {
     // Atomic: marks every pending_payment order for the session as paid,
     // closes the session, resolves every pending/claimed notification on it
     // (including this one). See migration 0014.
+    //
+    // The function will RAISE `settle_table:unserved_items` (migration 0023)
+    // if any order_items are still pending/preparing/ready — protects the
+    // diner-initiated "Cere nota" path from closing a session with food
+    // still on the pass.
     const { error } = await supabase.rpc("settle_table", {
       p_session_id: notif.table_session_id,
       p_actor_user_id: userId,
     });
-    if (error) throw error;
+    if (error) {
+      const gateMsg = formatSettleGateError(error);
+      if (gateMsg) return { ok: false as const, error: gateMsg };
+      throw error;
+    }
   } else {
     // order_placed (or any future type): single-row update.
     const now = new Date().toISOString();
@@ -319,7 +366,15 @@ export async function settleTableDirect(formData: FormData) {
     p_session_id: sessionId,
     p_actor_user_id: userId,
   });
-  if (error) throw error;
+  if (error) {
+    // Defense in depth: the JS preflight above should catch unserved
+    // items, but an item could flip back to a non-served status in the
+    // micro-window between the preflight and the RPC. The SQL gate
+    // (migration 0023) still trips and surfaces the same error code.
+    const gateMsg = formatSettleGateError(error);
+    if (gateMsg) return { ok: false as const, error: gateMsg };
+    throw error;
+  }
 
   revalidatePath("/dashboard/floor");
   return { ok: true as const };
