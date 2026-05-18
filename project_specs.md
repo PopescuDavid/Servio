@@ -1239,3 +1239,102 @@ Reply **"approved"** (optionally with "use Brevo instead") and I will execute. T
 - **Provider**: Resend (default) vs Brevo (no-domain fallback).
 - **`EMAIL_FROM` display**: `Maison <hello@maison.ro>` vs your real domain (you can replace later).
 - **`lib/email/send.ts` scope**: tiny wrapper only (default) vs also include a typed registry of templates (`sendOrderReceipt`, `sendOwnerSummary`) — those naturally land with their owning specs; no need to pre-build.
+
+---
+
+## Current task: Category management (owner-editable categories)
+
+### Why this is happening now
+Today `categories` rows can only be created/edited via raw SQL — `MenuItemForm` even surfaces a literal "creați o categorie din baza de date" message when none exist. Every new restaurant onboarding needs an engineer for the first 5 minutes of setup, and existing owners can't reorganize their menu (split "Aperitive" into "Aperitive reci" + "Aperitive calde", rename "Drinks" to "Băuturi", reorder for seasonal changes). This is the single biggest blocker to onboarding a second restaurant without ops involvement.
+
+### Goal
+Owners and managers can create, rename, reorder, and delete categories from `/dashboard/menu` itself — no separate page, no SQL. Deletes are gated to protect existing items.
+
+Out of scope (next task): category image, theme, hero colors, is_active toggle (we have hard delete instead for v1).
+
+### User role(s) affected
+- **`owner`**, **`manager`** — full CRUD on categories within their restaurant.
+- **`waiter`**, **`kitchen`**, **`bar`** — no access (already redirected away from `/dashboard/menu`).
+- **Anon** (diner) — sees new categories appear / disappear / reorder within ~1s via the existing `menu_version` realtime channel (no schema work needed; the `categories_bump_menu_version` trigger from migration 0008 already covers this).
+
+### Pages / routes
+- **`/dashboard/menu`** — extended. Each category section becomes editable: rename + reorder ↑/↓ + delete. Above the list: a single "Adaugă categorie" button that opens a small inline form (name + optional tagline). Below the last category: same button repeated for ergonomics if the menu is long.
+- No new routes. No new layout.
+
+### Data model changes
+**None.** The `categories` table already has every column we need (`name`, `tagline`, `position`, `is_active`, `restaurant_id`, timestamps). We will populate `name` and `tagline` from the form; `position` is auto-assigned to `max(position)+1` on create; `is_active` stays `true` (the kill-switch story can wait — for v1 delete = hard delete).
+
+### API / server actions needed
+New file: **`lib/dashboard/category-actions.ts`** — same shape as `lib/dashboard/actions.ts`. All actions:
+1. Resolve active membership server-side.
+2. Assert role is `owner` or `manager`.
+3. Validate input.
+4. Issue SQL via authenticated client (RLS = defense in depth).
+5. `revalidatePath("/dashboard/menu")` + `revalidatePath("/dashboard")`.
+
+| action | inputs | behavior |
+|---|---|---|
+| `createCategory` | `name` (≤80 chars, required), `tagline` (≤200 chars, optional) | INSERT with `position = (select coalesce(max(position),0)+1 from categories where restaurant_id=$1)`. Returns `{ ok, id? }`. |
+| `renameCategory` | `id`, `name`, `tagline?` | UPDATE name + tagline. Verifies `restaurant_id` matches active. |
+| `deleteCategory` | `id` | Counts items with `category_id=$1 AND restaurant_id=active`. If `> 0`, returns `{ ok: false, code: "HAS_ITEMS", itemCount: N }`. Otherwise DELETE. |
+| `reorderCategory` | `id`, `direction` ∈ `"up" \| "down"` | Reads current position, finds the neighbour at `position ± 1` (next lower/higher actual sibling, not literally `pos±1` since gaps can appear after deletes). Swaps positions in two sequential UPDATEs. No-op at edges. |
+
+Return shape: each action returns a `{ ok: true } \| { ok: false, error: string, code?: string, itemCount?: number }`. The form pages call them as plain async functions (not via `<form action={...}>`) so they can render the error inline instead of bouncing through the Next.js error boundary — same pattern as `claimNotification` / `markStationServed`.
+
+### Supabase / RLS impact
+**None.** Existing RLS on `categories`:
+- `categories_read_anon` — anon SELECT scoped to published restaurants.
+- `categories_write_member` — INSERT/UPDATE/DELETE limited to members with role `owner` or `manager` of the matching `restaurant_id`.
+Both already in `0002_rls.sql`. The bumper trigger `categories_bump_menu_version` (0008) automatically bumps `restaurants.menu_version` on every CRUD → diner page reactively refreshes via `MenuRealtimeRefresher`.
+
+### Security rules
+- Server actions never trust `restaurant_id` from form input — always resolved via `getActiveMembership()`.
+- `name` and `tagline` length-bounded server-side (80 / 200).
+- `direction` validated as exact `"up"` or `"down"`.
+- `deleteCategory` always re-counts items at the DB layer right before delete (TOCTOU window narrows to ms).
+- RLS is the second line; if a server action ever leaks (e.g. role check bypassed in a refactor), the DB still refuses cross-tenant writes.
+
+### Edge cases
+- **Empty menu on first open**: `MenuItemForm`'s "no categories" branch goes away. Instead `/dashboard/menu` shows a polished empty state with a single "Adaugă prima categorie" button.
+- **Delete with items**: server returns `HAS_ITEMS`; UI shows "Categoria conține N produs(e). Mută-le în altă categorie sau șterge-le întâi.". The confirm dialog stays open with that message instead of resolving.
+- **Reorder at edge**: tapping ↑ on the first category or ↓ on the last is a server-side no-op (returns `{ ok: true }`); UI disables the button visually.
+- **Concurrent reorder race**: two managers swap the same pair simultaneously → second swap reads stale neighbour position → swap completes but order is "wrong" relative to the user's intent. Acceptable: a third tap fixes it, and we don't have a real-time conflict UI yet. Documented in spec.
+- **Rename to duplicate name**: allowed (no unique constraint on `name`). The diner already disambiguates by section ordering.
+- **Position gaps**: deleting a middle category leaves a gap (e.g. 1, 3, 4). Reorder reads neighbours by `ORDER BY position ASC LIMIT 1` rather than `position = ours - 1`, so gaps are harmless. We do NOT rewrite all positions to be dense — would only matter under millions of categories.
+- **Tagline visibility**: tagline shows up in the diner-side `SectionHeader` (italic, under the name). Owner sees a preview-style note in the rename dialog so they know what they're writing for.
+- **Last category deletion**: allowed (if empty). Owner sees the empty state again.
+
+### Done criteria
+- `npm run build` green.
+- From `/dashboard/menu` as owner: click "Adaugă categorie" → enter name `Vinuri roșii` → it appears at the bottom of the list, items section empty.
+- Click "Editează" (or rename icon) → change to `Vinuri` → name updates inline (page revalidates).
+- ↑/↓ buttons swap with neighbour; first/last category has its edge button disabled.
+- Delete on empty category → confirm → category disappears.
+- Delete on category with items → confirm dialog turns red with "Categoria conține N produs(e)…", blocks delete.
+- Open `/r/maison/table/T1` in a second tab → category changes (add / rename / reorder / delete) appear within ~1s via the existing menu_version channel.
+- Manager (not owner) can do everything; waiter typing `/dashboard/menu` still redirects to `/dashboard`.
+
+### Code files touched
+| file | change |
+|---|---|
+| `lib/dashboard/category-actions.ts` | **NEW.** 4 server actions described above. |
+| `lib/dashboard/menu.ts` | Extend `listMenu` return shape to include `tagline` per category. |
+| `app/dashboard/menu/page.tsx` | Convert each `<section>` into an editable `<CategorySection>` client component; add `<AddCategoryButton>` above and below the list; polished empty state. |
+| `components/dashboard/CategorySection.tsx` | **NEW.** Header row with name + tagline + ↑/↓ + Edit + Delete; body keeps the existing items list. |
+| `components/dashboard/CategoryFormSheet.tsx` | **NEW.** Bottom sheet (mobile) / centered modal (desktop) for create + rename. Same shape, two modes. |
+| `components/dashboard/DeleteCategoryButton.tsx` | **NEW.** Confirm dialog that displays the items-count guard when the server returns `HAS_ITEMS`. |
+| `components/dashboard/MenuItemForm.tsx` | Drop the "no categories" branch — replaced by the new empty state on the page. |
+
+### Out of scope (next pass)
+- Category `is_active` toggle (hide from diner without deleting).
+- Category image / hero colors / theme (`tile_theme`) — the schema supports them but the UI doesn't yet. Worth a separate "Brand & visual" spec.
+- Drag-and-drop reorder (Up/Down is good enough for typical 5–15 categories).
+- Move-items-to-another-category from the delete confirm (today we redirect the owner to do it manually).
+- Bulk operations (delete multiple, reorder by typing positions).
+- Category-level analytics on the overview page.
+
+### Awaiting approval
+Reply **"approved"** and I execute. Things you might want to flip:
+- **Tagline field**: include (default) vs drop (simpler; you can keep using empty taglines).
+- **Delete with items**: block (default) vs "move to another category" picker (more UX, more code).
+- **Sheet vs modal**: bottom sheet on mobile + centered modal on desktop (default) vs always-centered modal.

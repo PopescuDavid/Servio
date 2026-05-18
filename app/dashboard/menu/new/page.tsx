@@ -16,6 +16,9 @@ export default async function NewItemPage() {
   if (!WRITE_ROLES.has(active.role)) redirect("/dashboard");
 
   const categories = await listCategoriesForRestaurant(active.restaurant_id);
+  // Without any category, the form has nothing to bind to. Bounce back to
+  // /dashboard/menu where the empty-state CTA prompts adding the first one.
+  if (categories.length === 0) redirect("/dashboard/menu");
 
   return (
     <div className="flex flex-col gap-6">

@@ -32,6 +32,7 @@ export type MenuItemRow = {
 export type CategoryRow = {
   id: string;
   name: string;
+  tagline: string;
   position: number;
   items: MenuItemRow[];
 };
@@ -42,7 +43,7 @@ export async function listMenu(restaurantId: string): Promise<CategoryRow[]> {
   const [catsRes, itemsRes] = await Promise.all([
     supabase
       .from("categories")
-      .select("id, name, position")
+      .select("id, name, tagline, position")
       .eq("restaurant_id", restaurantId)
       .order("position", { ascending: true }),
     supabase
@@ -83,6 +84,7 @@ export async function listMenu(restaurantId: string): Promise<CategoryRow[]> {
   return (catsRes.data ?? []).map((c) => ({
     id: c.id,
     name: c.name,
+    tagline: c.tagline ?? "",
     position: c.position ?? 0,
     items: byCategory.get(c.id) ?? [],
   }));

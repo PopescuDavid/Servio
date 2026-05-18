@@ -36,17 +36,9 @@ function baniToLei(b: number | null | undefined): string {
 export function MenuItemForm({ mode, categories, action, item }: Props) {
   const allergenSet = new Set(item?.allergens ?? []);
 
-  if (categories.length === 0) {
-    return (
-      <div className="bg-canvas border border-hairline rounded-md p-6">
-        <p className="text-body text-ink-80">
-          Nu există încă nicio categorie de meniu. Creați o categorie din baza
-          de date (SQL) înainte de a adăuga produse — editorul de categorii
-          urmează în pasul următor.
-        </p>
-      </div>
-    );
-  }
+  // categories.length === 0 is unreachable: /dashboard/menu/new redirects
+  // back to /dashboard/menu when none exist, and edit mode requires an
+  // item which can't exist without its parent category (FK).
 
   return (
     <form action={action} className="flex flex-col gap-6 max-w-text">
