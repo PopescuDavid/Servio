@@ -1159,6 +1159,14 @@ export type Database = {
         Args: { p_actor_user_id: string; p_session_id: string }
         Returns: undefined
       }
+      claim_notification_atomic: {
+        Args: {
+          p_notification_id: string
+          p_user_id: string
+          p_restaurant_id: string
+        }
+        Returns: string
+      }
       find_or_create_table_session: {
         Args: {
           p_minutes: number

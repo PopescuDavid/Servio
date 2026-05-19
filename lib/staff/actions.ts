@@ -203,7 +203,17 @@ export async function requestCheck(formData: FormData) {
 
 // ---------- STAFF ----------------------------------------------------------
 
-export async function claimNotification(formData: FormData) {
+export type ClaimNotificationResult =
+  | { ok: true; code: "OK" | "ALREADY_MINE" }
+  | {
+      ok: false;
+      code: "NOT_FOUND" | "NOT_PENDING" | "SESSION_TAKEN" | "INTERNAL";
+      error: string;
+    };
+
+export async function claimNotification(
+  formData: FormData
+): Promise<ClaimNotificationResult> {
   const active = await requireFloorStaff();
   const supabase = createClient();
 
@@ -213,60 +223,78 @@ export async function claimNotification(formData: FormData) {
   const userId = (await supabase.auth.getUser()).data.user?.id;
   if (!userId) throw new Error("Neautentificat");
 
-  const nowIso = new Date().toISOString();
+  // Atomic claim. The RPC (migration 0027) locks the notification AND
+  // its session with FOR UPDATE inside a single transaction, so two
+  // waiters racing the button on the same notification — or even on
+  // two DIFFERENT notifications of the same session — can never end
+  // up in an inconsistent state. The previous two-statement CAS
+  // (notification THEN session) had a microsecond window where the
+  // session check could miss while the notification update still went
+  // through, leaving a "ghost" claim on someone else's table.
+  //
+  // Outcome codes mirror the RPC's return values; see the migration
+  // header for the canonical meaning of each.
+  const { data, error } = await supabase.rpc("claim_notification_atomic", {
+    p_notification_id: id,
+    p_user_id: userId,
+    p_restaurant_id: active.restaurant_id,
+  });
 
-  // First-claim wins: update only if still pending. If two waiters race,
-  // the second one's update affects zero rows and we surface that.
-  const { data, error } = await supabase
-    .from("notifications")
-    .update({
-      status: "claimed",
-      claimed_by: userId,
-      claimed_at: nowIso,
-    })
-    .eq("id", id)
-    .eq("restaurant_id", active.restaurant_id)
-    .eq("status", "pending")
-    .select("id, table_session_id")
-    .maybeSingle();
-
-  if (error) throw error;
-
-  // Propagate claim ownership up to the session so the WHOLE table is
-  // ours for the duration of the session. The session-level stamp is
-  // what hides this table from other waiters' tile grid and auto-
-  // claims any future notifications on this session (via the trigger
-  // from migration 0026). Race-safe: we only stamp if claimed_by is
-  // still NULL, so if two notifications on the same session were
-  // race-claimed by different waiters (extremely rare — implies they
-  // both raced past the first notification's pending guard at exactly
-  // the same instant), the session-level winner is determined here
-  // and the loser's claim still stands at the notification level (we
-  // don't unclaim notifications mid-flight to avoid losing user work).
-  if (data?.table_session_id) {
-    const { error: sessErr } = await supabase
-      .from("table_sessions")
-      .update({ claimed_by: userId, claimed_at: nowIso })
-      .eq("id", data.table_session_id)
-      .eq("restaurant_id", active.restaurant_id)
-      .is("claimed_by", null);
-    if (sessErr) {
-      // Soft-fail: the notification claim already succeeded; the table
-      // tile will simply not auto-disappear from peers' views and the
-      // 10s realtime poll will reconcile shortly. Logged for ops.
-      // eslint-disable-next-line no-console
-      console.warn("[claimNotification] session claim propagation failed", {
-        sessionId: data.table_session_id,
-        error: sessErr,
-      });
-    }
+  if (error) {
+    // eslint-disable-next-line no-console
+    console.error("[claimNotification] RPC failed", { id, error });
+    return {
+      ok: false,
+      code: "INTERNAL",
+      error: "Eroare la preluare. Încearcă din nou.",
+    };
   }
+
+  // Supabase returns the scalar text directly for a non-table-returning
+  // function; we accept both forms (string or array-of-string) so a
+  // future supabase-js change in RPC unwrapping doesn't break us.
+  const outcome: string = Array.isArray(data)
+    ? String(data[0] ?? "")
+    : String(data ?? "");
 
   revalidatePath("/dashboard/floor");
 
-  return data
-    ? { ok: true as const }
-    : { ok: false as const, error: "Notificarea a fost deja preluată." };
+  switch (outcome) {
+    case "OK":
+      return { ok: true, code: "OK" };
+    case "ALREADY_MINE":
+      // Idempotent re-tap (double-click, multi-device). Same outcome
+      // as OK from the caller's perspective — they own the claim now.
+      return { ok: true, code: "ALREADY_MINE" };
+    case "NOT_FOUND":
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: "Notificarea nu mai există.",
+      };
+    case "NOT_PENDING":
+      return {
+        ok: false,
+        code: "NOT_PENDING",
+        error: "Preluată chiar acum de alt chelner.",
+      };
+    case "SESSION_TAKEN":
+      return {
+        ok: false,
+        code: "SESSION_TAKEN",
+        error: "Masa e gestionată deja de alt chelner.",
+      };
+    default:
+      // Defensive: if the RPC ever adds a new code we don't recognize,
+      // surface it instead of silently dropping the claim.
+      // eslint-disable-next-line no-console
+      console.warn("[claimNotification] unknown RPC outcome", outcome);
+      return {
+        ok: false,
+        code: "INTERNAL",
+        error: "Rezultat neașteptat. Reîmprospătează lista.",
+      };
+  }
 }
 
 export async function resolveNotification(formData: FormData) {
