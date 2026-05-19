@@ -173,35 +173,43 @@ export function DashboardNav({
             className="flex items-center gap-3 min-w-0 group text-white no-underline"
           >
             {showLogo ? (
-              // Auto-width container with white padded background so
-              // wordmark logos (text-based, often with dark glyphs on
-              // transparency) stay legible against the black top bar.
-              // h-10 keeps the bar's 56px strip tight; max-w prevents
-              // a long logo from pushing nav items off-screen on
-              // narrow desktops. onError triggers the brand-initial
-              // fallback for both this and the mobile drawer below.
+              // When a logo is present we drop the restaurantName text
+              // beside it — wordmark logos already contain the name,
+              // and even icon-only logos read as the brand on their
+              // own. Showing both was redundant and crowded narrow
+              // top bars (the owner reported this on /dashboard).
+              // The img carries alt={restaurantName} so screen
+              // readers still announce the brand correctly.
+              //
+              // Auto-width white pill keeps dark-glyph logos legible
+              // against the black top bar; h-10 holds the strip
+              // height; max-w prevents long wordmark logos from
+              // pushing nav items off-screen on narrow desktops.
+              // onError triggers the same brand-initial fallback the
+              // no-logo branch renders below.
               <span className="h-10 inline-flex items-center bg-white/95 rounded-md px-1.5 shrink-0 ring-1 ring-action-on-dark/25 group-hover:ring-action-on-dark/45 transition-colors">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={restaurantLogoUrl ?? undefined}
-                  alt=""
+                  alt={restaurantName}
                   decoding="async"
                   onError={() => setLogoBroken(true)}
-                  className="h-7 w-auto max-w-[120px] object-contain"
-                  aria-hidden="true"
+                  className="h-7 w-auto max-w-[160px] sm:max-w-[200px] object-contain"
                 />
               </span>
             ) : (
-              <span
-                className="size-10 rounded-md bg-action-on-dark/15 text-action-on-dark flex items-center justify-center text-[18px] font-display font-semibold shrink-0 ring-1 ring-action-on-dark/25 group-hover:bg-action-on-dark/20 transition-colors"
-                aria-hidden="true"
-              >
-                {brandInitial}
-              </span>
+              <>
+                <span
+                  className="size-10 rounded-md bg-action-on-dark/15 text-action-on-dark flex items-center justify-center text-[18px] font-display font-semibold shrink-0 ring-1 ring-action-on-dark/25 group-hover:bg-action-on-dark/20 transition-colors"
+                  aria-hidden="true"
+                >
+                  {brandInitial}
+                </span>
+                <span className="font-display font-semibold text-[17px] text-white truncate max-w-[160px] sm:max-w-[280px] leading-none">
+                  {restaurantName}
+                </span>
+              </>
             )}
-            <span className="font-display font-semibold text-[17px] text-white truncate max-w-[160px] sm:max-w-[280px] leading-none">
-              {restaurantName}
-            </span>
           </Link>
 
           {/* Desktop nav */}
@@ -364,28 +372,33 @@ export function DashboardNav({
             <div className="h-nav flex items-center justify-between px-4 border-b border-white/10 shrink-0">
               <span className="flex items-center gap-3 min-w-0">
                 {showLogo ? (
+                  // Same logo-replaces-name rule as the desktop bar
+                  // above — no double brand identity in the drawer
+                  // header. alt={restaurantName} keeps the screen
+                  // reader announcement intact.
                   <span className="h-10 inline-flex items-center bg-white/95 rounded-md px-1.5 shrink-0 ring-1 ring-action-on-dark/25">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={restaurantLogoUrl ?? undefined}
-                      alt=""
+                      alt={restaurantName}
                       decoding="async"
                       onError={() => setLogoBroken(true)}
-                      className="h-7 w-auto max-w-[120px] object-contain"
-                      aria-hidden="true"
+                      className="h-7 w-auto max-w-[180px] object-contain"
                     />
                   </span>
                 ) : (
-                  <span
-                    className="size-10 rounded-md bg-action-on-dark/15 text-action-on-dark flex items-center justify-center text-[18px] font-display font-semibold shrink-0 ring-1 ring-action-on-dark/25"
-                    aria-hidden="true"
-                  >
-                    {brandInitial}
-                  </span>
+                  <>
+                    <span
+                      className="size-10 rounded-md bg-action-on-dark/15 text-action-on-dark flex items-center justify-center text-[18px] font-display font-semibold shrink-0 ring-1 ring-action-on-dark/25"
+                      aria-hidden="true"
+                    >
+                      {brandInitial}
+                    </span>
+                    <span className="font-display font-semibold text-[17px] truncate leading-none">
+                      {restaurantName}
+                    </span>
+                  </>
                 )}
-                <span className="font-display font-semibold text-[17px] truncate leading-none">
-                  {restaurantName}
-                </span>
               </span>
               <button
                 type="button"

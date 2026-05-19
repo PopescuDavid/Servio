@@ -99,57 +99,58 @@ export function RestaurantHeader({
       }}
     >
       <div className="max-w-grid mx-auto h-full flex items-center px-4 sm:px-6 lg:px-10 gap-3">
-        {/* Brand slot. Logo and text are swapped in/out — never both
-            on screen at the same time, because:
-              * on mobile the bar barely fits the title alongside the
-                search + "Cere nota" buttons, and a wide wordmark logo
-                next to "◆ Maison" forced an ugly "Mai…" truncation;
-              * the logo IS the brand identity once the diner has
-                scrolled past the hero, so the text label would be
-                visually redundant. The big logo in the hero already
-                covered the introduction.
-            Both elements stay in the DOM and transition max-width +
-            opacity together so the swap reads as a single smooth
-            morph (text shrinks left → logo expands left) rather than
-            a hard cut. */}
-        <span
-          aria-hidden={!showStickyLogo}
-          className={
-            "inline-flex items-center overflow-hidden transition-[max-width,opacity] duration-300 ease-out shrink-0 " +
-            (showStickyLogo
-              ? "max-w-[180px] opacity-100"
-              : "max-w-0 opacity-0")
-          }
-        >
-          {logoUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
+        {/* Brand slot. Two distinct UX paths based on whether the
+            owner uploaded a logo:
+              * Logo present — ONLY the logo renders, and only after
+                the diner scrolls past the hero (the big logo there
+                covers brand identity above the fold). No textual
+                fallback at any point — the owner already chose the
+                logo as the brand surface, doubling it with text
+                would clutter the bar and forced "Mai…" truncations
+                on mobile.
+              * No logo — the textual brandMark renders permanently,
+                same as before the logo feature shipped, so
+                restaurants without artwork still get a brand
+                anchor in the sticky bar. */}
+        {logoUrl && !logoBroken ? (
+          <span
+            aria-hidden={!showStickyLogo}
+            className={
+              "inline-flex items-center overflow-hidden transition-[max-width,opacity] duration-300 ease-out shrink-0 " +
+              (showStickyLogo
+                ? "max-w-[180px] opacity-100"
+                : "max-w-0 opacity-0")
+            }
+          >
+            {/* alt = the brand mark so screen readers announce the
+                restaurant once the logo is visible. Without it, an
+                SR user past the hero would hear nothing for the
+                brand in the sticky bar. onError flips logoBroken,
+                which re-evaluates this whole branch and falls
+                through to the textual fallback below — no broken
+                icon ever ships to a diner. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={logoUrl}
-              alt=""
+              alt={brandMark || "Logo restaurant"}
               decoding="async"
               onError={() => setLogoBroken(true)}
               className="h-7 w-auto max-w-[180px] object-contain shrink-0"
             />
-          ) : null}
-        </span>
-
-        <div
-          aria-hidden={showStickyLogo}
-          className={
-            "font-serif text-ink tracking-[-0.01em] truncate min-w-0 transition-[max-width,opacity] duration-300 ease-out " +
-            (showStickyLogo
-              ? "max-w-0 opacity-0"
-              : "max-w-full opacity-100")
-          }
-          style={{
-            fontSize: "19px",
-            lineHeight: 1.1,
-            fontVariationSettings: "'opsz' 144",
-            fontWeight: 500,
-          }}
-        >
-          {brandMark}
-        </div>
+          </span>
+        ) : (
+          <div
+            className="font-serif text-ink tracking-[-0.01em] truncate min-w-0"
+            style={{
+              fontSize: "19px",
+              lineHeight: 1.1,
+              fontVariationSettings: "'opsz' 144",
+              fontWeight: 500,
+            }}
+          >
+            {brandMark}
+          </div>
+        )}
 
         <div className="ml-auto flex items-center gap-2 shrink-0">
           <button
