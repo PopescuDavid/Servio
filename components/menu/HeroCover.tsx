@@ -2,24 +2,49 @@
 
 // Editorial hero cover for the diner menu. Scrolls naturally — sticky chrome
 // (RestaurantHeader + CategoryChipRail) takes over once it's out of view.
-// Plays the role of a "front page" on a printed menu: brand mark large in
-// serif display, soft welcome line, table pill, and a tiny scroll cue.
+// Plays the role of a "front page" on a printed menu: a big visual mark
+// (uploaded logo when available, otherwise the brandMark text in serif
+// display), soft welcome line, and the active-table pill.
 
+import { useEffect, useState } from "react";
 import { useLocale } from "./LocaleProvider";
 
 type Props = {
   restaurantName: string;
   brandMark: string;
+  // Public URL of the uploaded restaurant logo. When present, takes the
+  // place of the serif brandMark text — same job (anchor the brand at
+  // the top of the diner page) with the owner's actual artwork instead
+  // of a stylised letter. Falls back to the serif text when null or
+  // when the image fails to load.
+  logoUrl?: string | null;
   tableCode: string;
 };
 
-export function HeroCover({ restaurantName, brandMark, tableCode }: Props) {
+export function HeroCover({
+  restaurantName,
+  brandMark,
+  logoUrl,
+  tableCode,
+}: Props) {
   const { t } = useLocale();
   const display = brandMark || restaurantName;
+
+  // Defensive img-error fallback. If the saved logo URL 404s (file
+  // deleted from storage outside the app, CDN expiry, etc.), we
+  // silently swap to the serif text rather than showing the broken-
+  // image glyph. Resets whenever the URL prop changes so a one-off
+  // network blip during the first paint can't poison the cell.
+  const [logoBroken, setLogoBroken] = useState(false);
+  useEffect(() => {
+    setLogoBroken(false);
+  }, [logoUrl]);
+  const showLogo = !!logoUrl && !logoBroken;
 
   return (
     <section
       aria-label={restaurantName}
+      data-diner-hero
       className="relative isolate overflow-hidden bg-cream"
     >
       {/* Warm gradient + subtle radial highlights — fakes a luxe printed page. */}
@@ -45,16 +70,36 @@ export function HeroCover({ restaurantName, brandMark, tableCode }: Props) {
         <div className="text-[11px] uppercase tracking-[0.32em] text-ink/55 font-medium">
           {t("welcome_eyebrow")}
         </div>
-        <h1
-          className="mt-3 sm:mt-4 font-serif text-ink leading-[0.95] tracking-[-0.02em]"
-          style={{
-            fontSize: "clamp(36px, 8.5vw, 64px)",
-            fontVariationSettings: "'opsz' 144, 'SOFT' 50",
-            fontWeight: 500,
-          }}
-        >
-          {display}
-        </h1>
+
+        {showLogo ? (
+          // Logo branch — fixed responsive max-height + auto width
+          // means icon-only AND wordmark logos both render at their
+          // natural aspect ratio without distortion. max-w-full
+          // protects very wide logos on narrow viewports.
+          // object-contain caps the rendered box without stretching
+          // the image. decoding="async" prevents the logo from
+          // blocking the rest of the hero from painting.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={logoUrl ?? undefined}
+            alt={restaurantName}
+            decoding="async"
+            onError={() => setLogoBroken(true)}
+            className="mt-4 sm:mt-5 mx-auto max-h-28 sm:max-h-36 lg:max-h-44 w-auto max-w-full object-contain"
+          />
+        ) : (
+          <h1
+            className="mt-3 sm:mt-4 font-serif text-ink leading-[0.95] tracking-[-0.02em]"
+            style={{
+              fontSize: "clamp(36px, 8.5vw, 64px)",
+              fontVariationSettings: "'opsz' 144, 'SOFT' 50",
+              fontWeight: 500,
+            }}
+          >
+            {display}
+          </h1>
+        )}
+
         <p className="mt-3 sm:mt-4 text-body text-ink/70 max-w-md mx-auto">
           {t("hero_subtitle")}
         </p>

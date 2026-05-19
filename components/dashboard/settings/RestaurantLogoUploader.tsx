@@ -16,7 +16,7 @@
 // All file validation is re-done server-side; the input's `accept`
 // attribute is a UX hint only.
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { ImagePlus, Trash2 } from "lucide-react";
 
 import {
@@ -29,15 +29,35 @@ type Props = {
   initialUrl: string | null;
   /** Single-letter fallback used inside the preview when no logo exists. */
   brandInitial: string;
+  /** Display name — used in the dark preview alongside the logo. */
+  restaurantName: string;
 };
 
-export function RestaurantLogoUploader({ initialUrl, brandInitial }: Props) {
+export function RestaurantLogoUploader({
+  initialUrl,
+  brandInitial,
+  restaurantName,
+}: Props) {
   // Local copy so the preview swaps the moment a successful upload
   // returns, before the page revalidation arrives a tick later.
   const [logoUrl, setLogoUrl] = useState<string | null>(initialUrl);
   const [error, setError] = useState<string | null>(null);
+  // Tracks an <img> load failure (broken URL, expired CDN cache,
+  // someone hand-deleted the file in storage). When set, the preview
+  // falls back to the brand initial so the owner immediately sees
+  // that the saved URL doesn't render anywhere on the site.
+  const [imgError, setImgError] = useState(false);
   const [pending, startTransition] = useTransition();
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Reset the error flag whenever the URL changes (new upload, clear,
+  // or page rehydration). Without this, a one-off network blip during
+  // the initial paint would mark the logo as broken forever.
+  useEffect(() => {
+    setImgError(false);
+  }, [logoUrl]);
+
+  const showLogo = logoUrl && !imgError;
 
   const onPick = () => {
     setError(null);
@@ -85,34 +105,44 @@ export function RestaurantLogoUploader({ initialUrl, brandInitial }: Props) {
 
   return (
     <section className="flex flex-col gap-3">
-      <div className="flex items-start gap-4">
-        <div className="size-24 sm:size-28 rounded-md overflow-hidden bg-parchment border border-hairline shrink-0 flex items-center justify-center">
-          {logoUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={logoUrl}
-              alt="Logo restaurant"
-              className="w-full h-full object-contain bg-canvas"
-            />
-          ) : (
-            <span
-              className="font-display font-semibold text-ink-80"
-              style={{ fontSize: "44px", lineHeight: 1 }}
-              aria-hidden="true"
-            >
-              {brandInitial}
-            </span>
-          )}
-        </div>
+      {/* Dual preview — same logo against both backgrounds it'll
+          actually render on. Owner sees in one glance whether their
+          file (transparent PNG / opaque JPG / white-bg vs dark-text)
+          works in BOTH contexts before leaving the page. */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <LogoPreview
+          variant="light"
+          label="Pe meniul clientului"
+          logoUrl={showLogo ? logoUrl : null}
+          brandInitial={brandInitial}
+          brandName={restaurantName}
+          onImgError={() => setImgError(true)}
+        />
+        <LogoPreview
+          variant="dark"
+          label="În dashboard"
+          logoUrl={showLogo ? logoUrl : null}
+          brandInitial={brandInitial}
+          brandName={restaurantName}
+          onImgError={() => setImgError(true)}
+        />
+      </div>
 
+      <div className="flex items-start gap-4 flex-wrap sm:flex-nowrap mt-2">
         <div className="flex-1 flex flex-col gap-2 min-w-0">
           <p className="text-caption text-ink-80">
-            {logoUrl
+            {showLogo
               ? "Logo activ. Va apărea pe meniul clientului și în bara de sus a dashboard-ului."
-              : "Niciun logo încărcat. Acum se afișează inițiala restaurantului."}
+              : logoUrl && imgError
+                ? "Logo-ul salvat nu s-a putut încărca. Reîncarcă un fișier valid."
+                : "Niciun logo încărcat. Acum se afișează inițiala restaurantului."}
           </p>
           <p className="text-fine text-ink-muted">
-            JPG, PNG sau WEBP, max 5 MB. Recomandat pătrat (ex. 512×512).
+            JPG, PNG sau WEBP, max 5 MB. PNG / WEBP cu fundal transparent
+            arată cel mai curat pe ambele teme. JPG cu fundal alb merge la
+            fel de bine. Evită fundalele colorate sau text deschis pe
+            transparent — pe fundalul închis al dashboard-ului ar putea fi
+            greu de citit.
           </p>
 
           <input
@@ -160,5 +190,109 @@ export function RestaurantLogoUploader({ initialUrl, brandInitial }: Props) {
         </div>
       </div>
     </section>
+  );
+}
+
+// -----------------------------------------------------------------
+// LogoPreview — a swatch that mirrors how the logo will actually
+// render on one of the two surfaces it shows up on:
+//
+//   * `light` mirrors the diner menu header: warm canvas background,
+//     no decorative pill behind the logo. Closest to the page tone
+//     the diner sees on /r/[slug].
+//   * `dark`  mirrors the dashboard top bar: black background with
+//     the same white pill the chrome uses so dark-glyph wordmarks
+//     stay readable against the dark theme.
+//
+// In each variant we also surface the restaurant name in the typeface
+// it'll appear in on that surface, so the owner can read the result
+// as a whole — "is the logo plus the name balanced, or do they
+// fight each other?" — without leaving settings.
+//
+// The `<img>` carries an `onError` that bubbles back up so the
+// parent can flip showLogo to false and degrade gracefully to the
+// brand initial across the entire UI.
+// -----------------------------------------------------------------
+function LogoPreview({
+  variant,
+  label,
+  logoUrl,
+  brandInitial,
+  brandName,
+  onImgError,
+}: {
+  variant: "light" | "dark";
+  label: string;
+  logoUrl: string | null;
+  brandInitial: string;
+  brandName: string;
+  onImgError: () => void;
+}) {
+  const isDark = variant === "dark";
+
+  return (
+    <div className="flex flex-col gap-1.5 min-w-0">
+      <span className="text-fine uppercase tracking-wider text-ink-muted">
+        {label}
+      </span>
+      <div
+        className={
+          "h-20 rounded-md border flex items-center gap-3 px-3 overflow-hidden " +
+          (isDark
+            ? "bg-black border-white/15"
+            : "bg-canvas border-hairline")
+        }
+      >
+        {logoUrl ? (
+          isDark ? (
+            // Dashboard top bar pattern: white pill so dark-text
+            // logos stay legible against the black surface.
+            <span className="h-10 inline-flex items-center bg-white/95 rounded-md px-1.5 shrink-0 ring-1 ring-action-on-dark/25">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={logoUrl}
+                alt=""
+                className="h-7 w-auto max-w-[120px] object-contain"
+                decoding="async"
+                onError={onImgError}
+              />
+            </span>
+          ) : (
+            // Diner header pattern: transparent on the page, fixed
+            // height + auto width matches what the customer sees.
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={logoUrl}
+              alt=""
+              className="h-10 w-auto max-w-[160px] sm:max-w-[200px] object-contain shrink-0"
+              decoding="async"
+              onError={onImgError}
+            />
+          )
+        ) : (
+          // Empty-state fallback — same single-letter mark that the
+          // real surfaces render when no logo is configured.
+          <span
+            className={
+              "size-10 rounded-md flex items-center justify-center text-[18px] font-display font-semibold shrink-0 " +
+              (isDark
+                ? "bg-action-on-dark/15 text-action-on-dark ring-1 ring-action-on-dark/25"
+                : "bg-parchment text-ink-80 border border-hairline")
+            }
+            aria-hidden="true"
+          >
+            {brandInitial}
+          </span>
+        )}
+        <span
+          className={
+            "font-display font-semibold text-[15px] truncate leading-none " +
+            (isDark ? "text-white" : "text-ink")
+          }
+        >
+          {brandName}
+        </span>
+      </div>
+    </div>
   );
 }

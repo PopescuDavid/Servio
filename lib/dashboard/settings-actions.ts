@@ -133,7 +133,10 @@ export async function uploadRestaurantLogo(
     .from(MENU_IMAGES_BUCKET)
     .upload(objectPath, buffer, {
       contentType: mime,
-      cacheControl: "3600",
+      // 24 h cache. Logos change a few times a year at most; a longer
+      // TTL lets the browser + CDN keep the file warm and avoid the
+      // Supabase Storage roundtrip on every page load.
+      cacheControl: "86400",
       upsert: false,
     });
   if (upErr) {

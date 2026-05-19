@@ -11,6 +11,8 @@
 
 import "server-only";
 
+import { cache } from "react";
+
 import { createClient } from "@/lib/supabase/server";
 import type {
   Category,
@@ -40,9 +42,17 @@ const ITEM_COLS = "id, category_id, name, description, price_bani, tag, image_ur
 const OPTION_COLS = "id, item_id, name, kind, is_required, position" as const;
 const CHOICE_COLS = "id, item_option_id, label, price_delta_bani, position, is_default" as const;
 
-export async function loadDinerMenu(
+// `cache()` deduplicates calls within a single React server-render
+// request. generateMetadata on app/r/[slug]/table/[tableCode]/page.tsx
+// reads the restaurant for the apple-touch-icon URL; the page body
+// reads the same restaurant for the menu. Without the wrapper that
+// would be two identical SELECT chains per page load. With it,
+// generateMetadata fires first, the result is memoised by slug, and
+// the page consumer gets the same Promise back without a second
+// roundtrip. Cache scope is the request — no cross-request leakage.
+export const loadDinerMenu = cache(async (
   slug: string
-): Promise<Restaurant | null> {
+): Promise<Restaurant | null> => {
   const supabase = createClient();
 
   // 1) Restaurant — anon view filters by is_published.
@@ -192,7 +202,7 @@ export async function loadDinerMenu(
     menuVersion: rest.menu_version ?? 0,
     categories,
   };
-}
+});
 
 // Helper-only type witnesses for the empty-result branch above.
 async function fetchOptions() {

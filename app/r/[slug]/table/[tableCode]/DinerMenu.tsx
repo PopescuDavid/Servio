@@ -168,6 +168,7 @@ function Inner({
       <HeroCover
         restaurantName={restaurant.name}
         brandMark={restaurant.brandMark}
+        logoUrl={restaurant.logoUrl}
         tableCode={tableCode}
       />
 

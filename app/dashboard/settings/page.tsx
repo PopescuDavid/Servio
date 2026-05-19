@@ -68,6 +68,7 @@ export default async function SettingsPage() {
         <RestaurantLogoUploader
           initialUrl={logoUrl}
           brandInitial={brandInitial}
+          restaurantName={active.restaurant.name}
         />
       </section>
 

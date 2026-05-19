@@ -139,6 +139,15 @@ export function DashboardNav({
   // (settings → "Logo restaurant"). Stored as a public URL on
   // `restaurants.logo_url` and fetched via getMyMemberships.
   const restaurantLogoUrl = active?.restaurant.logo_url ?? null;
+  // Defensive: if the saved URL 404s (file deleted from storage
+  // outside the app, CDN expiry, etc.), the <img> onError flips this
+  // and BOTH the desktop bar AND the mobile drawer fall back to the
+  // brand initial — no broken-image icon in the chrome.
+  const [logoBroken, setLogoBroken] = useState(false);
+  useEffect(() => {
+    setLogoBroken(false);
+  }, [restaurantLogoUrl]);
+  const showLogo = !!restaurantLogoUrl && !logoBroken;
   const roleLabel = active ? ROLE_LABEL[active.role] ?? active.role : null;
 
   return (
@@ -163,14 +172,25 @@ export function DashboardNav({
             href="/dashboard"
             className="flex items-center gap-3 min-w-0 group text-white no-underline"
           >
-            {restaurantLogoUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={restaurantLogoUrl}
-                alt=""
-                className="size-10 rounded-md object-contain bg-white/5 shrink-0 ring-1 ring-action-on-dark/25 group-hover:ring-action-on-dark/40 transition-colors"
-                aria-hidden="true"
-              />
+            {showLogo ? (
+              // Auto-width container with white padded background so
+              // wordmark logos (text-based, often with dark glyphs on
+              // transparency) stay legible against the black top bar.
+              // h-10 keeps the bar's 56px strip tight; max-w prevents
+              // a long logo from pushing nav items off-screen on
+              // narrow desktops. onError triggers the brand-initial
+              // fallback for both this and the mobile drawer below.
+              <span className="h-10 inline-flex items-center bg-white/95 rounded-md px-1.5 shrink-0 ring-1 ring-action-on-dark/25 group-hover:ring-action-on-dark/45 transition-colors">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={restaurantLogoUrl ?? undefined}
+                  alt=""
+                  decoding="async"
+                  onError={() => setLogoBroken(true)}
+                  className="h-7 w-auto max-w-[120px] object-contain"
+                  aria-hidden="true"
+                />
+              </span>
             ) : (
               <span
                 className="size-10 rounded-md bg-action-on-dark/15 text-action-on-dark flex items-center justify-center text-[18px] font-display font-semibold shrink-0 ring-1 ring-action-on-dark/25 group-hover:bg-action-on-dark/20 transition-colors"
@@ -343,14 +363,18 @@ export function DashboardNav({
           <div className="absolute inset-y-0 left-0 w-[85%] max-w-[340px] bg-tile-1 text-white shadow-product flex flex-col">
             <div className="h-nav flex items-center justify-between px-4 border-b border-white/10 shrink-0">
               <span className="flex items-center gap-3 min-w-0">
-                {restaurantLogoUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={restaurantLogoUrl}
-                    alt=""
-                    className="size-10 rounded-md object-contain bg-white/5 shrink-0 ring-1 ring-action-on-dark/25"
-                    aria-hidden="true"
-                  />
+                {showLogo ? (
+                  <span className="h-10 inline-flex items-center bg-white/95 rounded-md px-1.5 shrink-0 ring-1 ring-action-on-dark/25">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={restaurantLogoUrl ?? undefined}
+                      alt=""
+                      decoding="async"
+                      onError={() => setLogoBroken(true)}
+                      className="h-7 w-auto max-w-[120px] object-contain"
+                      aria-hidden="true"
+                    />
+                  </span>
                 ) : (
                   <span
                     className="size-10 rounded-md bg-action-on-dark/15 text-action-on-dark flex items-center justify-center text-[18px] font-display font-semibold shrink-0 ring-1 ring-action-on-dark/25"
