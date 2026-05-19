@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 
 import { BarStaffToggle } from "@/components/dashboard/settings/BarStaffToggle";
+import { RestaurantLogoUploader } from "@/components/dashboard/settings/RestaurantLogoUploader";
 import { InviteForm } from "@/components/dashboard/team/InviteForm";
 import { MemberRow } from "@/components/dashboard/team/MemberRow";
 import { getActiveMembership, getCurrentUser } from "@/lib/auth/current";
@@ -27,12 +28,17 @@ export default async function SettingsPage() {
   const [{ data: rest }, members] = await Promise.all([
     supabase
       .from("restaurants")
-      .select("has_bar_staff")
+      .select("has_bar_staff, logo_url")
       .eq("id", active.restaurant_id)
       .maybeSingle(),
     listTeam(active.restaurant_id),
   ]);
   const hasBarStaff = rest?.has_bar_staff ?? true;
+  const logoUrl = rest?.logo_url ?? null;
+  // Same single-letter fallback the dashboard top bar uses — keeps the
+  // visual identity consistent before any logo has been uploaded.
+  const brandInitial =
+    active.restaurant.name.trim().charAt(0).toUpperCase() || "?";
 
   const owners = members.filter((m) => m.role === "owner");
   const staff = members.filter((m) => m.role !== "owner");
@@ -48,6 +54,22 @@ export default async function SettingsPage() {
           Configurația restaurantului și membrii cu acces în dashboard.
         </p>
       </header>
+
+      <section className="flex flex-col gap-3">
+        <div>
+          <h3 className="text-tagline font-display font-semibold">
+            Logo restaurant
+          </h3>
+          <p className="text-fine text-ink-muted mt-0.5">
+            Imaginea care identifică restaurantul în dashboard și pe meniul
+            clientului.
+          </p>
+        </div>
+        <RestaurantLogoUploader
+          initialUrl={logoUrl}
+          brandInitial={brandInitial}
+        />
+      </section>
 
       <section className="flex flex-col gap-3">
         <div>

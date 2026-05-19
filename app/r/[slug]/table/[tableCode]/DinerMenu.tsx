@@ -173,6 +173,7 @@ function Inner({
 
       <RestaurantHeader
         brandMark={restaurant.brandMark}
+        logoUrl={restaurant.logoUrl}
         searchOpen={searchOpen}
         onToggleSearch={() => {
           setSearchOpen((x) => !x);

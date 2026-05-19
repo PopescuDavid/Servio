@@ -13,6 +13,11 @@ import { useLocale } from "./LocaleProvider";
 
 type Props = {
   brandMark: string;
+  // Public URL of the uploaded restaurant logo. When set, replaces the
+  // textual brandMark with a compact image; when null, the brandMark
+  // text continues to render as before — keeps every restaurant that
+  // hasn't uploaded a logo visually unchanged.
+  logoUrl?: string | null;
   searchOpen: boolean;
   onToggleSearch: () => void;
   rightSlot?: React.ReactNode;
@@ -20,6 +25,7 @@ type Props = {
 
 export function RestaurantHeader({
   brandMark,
+  logoUrl,
   searchOpen,
   onToggleSearch,
   rightSlot,
@@ -50,17 +56,44 @@ export function RestaurantHeader({
       }}
     >
       <div className="max-w-grid mx-auto h-full flex items-center px-4 sm:px-6 lg:px-10 gap-3">
-        <div
-          className="font-serif text-ink tracking-[-0.01em] truncate min-w-0"
-          style={{
-            fontSize: "19px",
-            lineHeight: 1.1,
-            fontVariationSettings: "'opsz' 144",
-            fontWeight: 500,
-          }}
-        >
-          {brandMark}
-        </div>
+        {logoUrl ? (
+          // Logo branch — fixed 36px height keeps the header's 64px
+          // strip uncluttered. The brandMark text sits next to it so
+          // the diner still sees the name (matches the dashboard top
+          // bar's logo-then-name layout). object-contain prevents an
+          // accidentally-tall logo from clipping the header.
+          <div className="flex items-center gap-2.5 min-w-0">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={logoUrl}
+              alt={brandMark || "Logo restaurant"}
+              className="h-9 w-9 rounded-sm object-contain shrink-0"
+            />
+            <span
+              className="font-serif text-ink tracking-[-0.01em] truncate min-w-0"
+              style={{
+                fontSize: "17px",
+                lineHeight: 1.1,
+                fontVariationSettings: "'opsz' 144",
+                fontWeight: 500,
+              }}
+            >
+              {brandMark}
+            </span>
+          </div>
+        ) : (
+          <div
+            className="font-serif text-ink tracking-[-0.01em] truncate min-w-0"
+            style={{
+              fontSize: "19px",
+              lineHeight: 1.1,
+              fontVariationSettings: "'opsz' 144",
+              fontWeight: 500,
+            }}
+          >
+            {brandMark}
+          </div>
+        )}
 
         <div className="ml-auto flex items-center gap-2 shrink-0">
           <button

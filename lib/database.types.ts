@@ -739,6 +739,7 @@ export type Database = {
           is_accepting_orders: boolean
           is_published: boolean
           locale: string
+          logo_url: string | null
           menu_version: number
           min_order_bani: number
           name: string
@@ -769,6 +770,7 @@ export type Database = {
           is_accepting_orders?: boolean
           is_published?: boolean
           locale?: string
+          logo_url?: string | null
           menu_version?: number
           min_order_bani?: number
           name: string
@@ -799,6 +801,7 @@ export type Database = {
           is_accepting_orders?: boolean
           is_published?: boolean
           locale?: string
+          logo_url?: string | null
           menu_version?: number
           min_order_bani?: number
           name?: string
@@ -1093,6 +1096,7 @@ export type Database = {
           id: string | null
           is_accepting_orders: boolean | null
           locale: string | null
+          logo_url: string | null
           menu_version: number | null
           min_order_bani: number | null
           name: string | null
@@ -1116,6 +1120,7 @@ export type Database = {
           id?: string | null
           is_accepting_orders?: boolean | null
           locale?: string | null
+          logo_url?: string | null
           menu_version?: number | null
           min_order_bani?: number | null
           name?: string | null
@@ -1139,6 +1144,7 @@ export type Database = {
           id?: string | null
           is_accepting_orders?: boolean | null
           locale?: string | null
+          logo_url?: string | null
           menu_version?: number | null
           min_order_bani?: number | null
           name?: string | null

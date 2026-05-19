@@ -34,7 +34,7 @@ const DEFAULT_ITEM: Pair = ["#fff8e1", "#f4d28a"];
 
 // Each select clause is a single-line literal so Supabase's typegen can parse
 // the column list at compile time and give us proper Row types.
-const RESTAURANT_COLS = "id, slug, name, brand_mark, currency, locale, session_mode, is_accepting_orders, tax_rate_bps, min_order_bani, service_charge_bps, accepts_card, accepts_cash, support_email, support_phone, address, city, menu_version" as const;
+const RESTAURANT_COLS = "id, slug, name, brand_mark, logo_url, currency, locale, session_mode, is_accepting_orders, tax_rate_bps, min_order_bani, service_charge_bps, accepts_card, accepts_cash, support_email, support_phone, address, city, menu_version" as const;
 const CATEGORY_COLS = "id, name, tagline, theme, hero_img_colors, image_url, position" as const;
 const ITEM_COLS = "id, category_id, name, description, price_bani, tag, image_url, img_colors, allergens, weight_grams, volume_ml, position" as const;
 const OPTION_COLS = "id, item_id, name, kind, is_required, position" as const;
@@ -175,6 +175,7 @@ export async function loadDinerMenu(
     slug: rest.slug ?? slug,
     name: rest.name ?? "",
     brandMark: rest.brand_mark ?? "",
+    logoUrl: rest.logo_url ?? null,
     currency: rest.currency ?? "ron",
     locale: rest.locale ?? "ro-RO",
     sessionMode: rest.session_mode ?? "staff_open_required",

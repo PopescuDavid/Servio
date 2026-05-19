@@ -21,6 +21,10 @@ export type Membership = {
     slug: string;
     name: string;
     brand_mark: string;
+    // Uploaded restaurant logo. NULL when no logo has been set — the
+    // dashboard top bar falls back to the brand_mark letter, so this
+    // is purely additive for existing restaurants.
+    logo_url: string | null;
   };
 };
 
@@ -55,7 +59,7 @@ export const getMyMemberships = cache(async (): Promise<Membership[]> => {
   const restaurantIds = rows.map((r) => r.restaurant_id);
   const { data: restaurants, error: restaurantsError } = await supabase
     .from("restaurants")
-    .select("id, slug, name, brand_mark")
+    .select("id, slug, name, brand_mark, logo_url")
     .in("id", restaurantIds);
 
   if (restaurantsError || !restaurants) return [];

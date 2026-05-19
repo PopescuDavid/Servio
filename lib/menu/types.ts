@@ -57,6 +57,10 @@ export type Restaurant = {
   slug: string;
   name: string;
   brandMark: string;
+  // Public URL of the uploaded restaurant logo, or null when the owner
+  // hasn't uploaded one. The header falls back to the single-letter
+  // brandMark in that case so the diner UI never shows a broken image.
+  logoUrl: string | null;
   currency: string;
   locale: string;
   sessionMode: SessionMode;
