@@ -5,6 +5,8 @@
 // All file validation lives server-side; the input's `accept` attribute is
 // a UX hint, not a security boundary.
 
+import { Trash2 } from "lucide-react";
+
 import { clearItemImage, uploadItemImage } from "@/lib/dashboard/actions";
 
 type Props = {
@@ -65,8 +67,9 @@ export function ItemImageUploader({ itemId, itemName, imageUrl }: Props) {
               <input type="hidden" name="id" value={itemId} />
               <button
                 type="submit"
-                className="text-caption text-ink-80 underline-offset-4 hover:text-ink hover:underline"
+                className="self-start inline-flex items-center gap-2 h-10 px-4 rounded-pill border border-[#b8331d]/30 bg-[#b8331d]/5 text-[#b8331d] text-caption font-medium hover:bg-[#b8331d]/10 hover:border-[#b8331d]/50 active:scale-[0.97] transition-colors"
               >
+                <Trash2 size={16} strokeWidth={2} />
                 Șterge imaginea curentă
               </button>
             </form>

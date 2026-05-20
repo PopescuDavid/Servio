@@ -168,13 +168,13 @@ function ItemsList({
           <Link
             href={`/dashboard/menu/${item.id}`}
             aria-label={`Editează ${item.name}`}
-            className="shrink-0 inline-flex items-center justify-center text-caption text-action hover:underline gap-0.5"
+            className="shrink-0 inline-flex items-center justify-center h-9 sm:px-4 px-2 rounded-pill border border-action/30 bg-action/5 text-action text-caption font-semibold no-underline hover:bg-action/10 hover:border-action/50 active:scale-[0.97] transition-colors gap-0.5"
           >
             <span className="hidden sm:inline">Editează</span>
             <ChevronRight
               size={18}
               strokeWidth={1.75}
-              className="sm:hidden text-ink-muted"
+              className="sm:hidden text-action"
             />
           </Link>
         </li>

@@ -1,3 +1,4 @@
+import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
@@ -33,9 +34,13 @@ export default async function EditItemPage({
 
   return (
     <div className="flex flex-col gap-6">
-      <nav className="text-caption text-ink-muted">
-        <Link href="/dashboard/menu" className="hover:underline">
-          ← Înapoi la meniu
+      <nav>
+        <Link
+          href="/dashboard/menu"
+          className="inline-flex items-center gap-2 h-10 px-4 rounded-pill border border-hairline bg-canvas text-ink text-caption font-medium no-underline hover:bg-parchment active:scale-[0.97] transition-colors"
+        >
+          <ArrowLeft size={16} strokeWidth={2} />
+          Înapoi la meniu
         </Link>
       </nav>
       <header>

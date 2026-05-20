@@ -21,9 +21,9 @@ export function AvailabilityToggle({
       />
       <button
         type="submit"
-        className={`text-fine px-2.5 py-1 rounded-pill border transition-colors ${
+        className={`inline-flex items-center justify-center h-9 px-4 rounded-pill border text-caption font-semibold tracking-wide transition-colors active:scale-[0.97] ${
           isAvailable
-            ? "bg-action/10 text-action border-action/20 hover:bg-action/15"
+            ? "bg-action text-white border-action hover:bg-action/90"
             : "bg-parchment text-ink-muted border-hairline hover:bg-divider"
         }`}
         aria-label={

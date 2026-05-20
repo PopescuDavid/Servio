@@ -91,7 +91,7 @@ export function MenuItemForm({ mode, categories, action, item }: Props) {
             maxLength={2000}
             defaultValue={item?.description ?? ""}
             placeholder="Descriere scurtă vizibilă în meniul clienților."
-            className={`${inputCls} resize-y`}
+            className={`${textareaCls} resize-y`}
           />
         </Field>
 
@@ -105,7 +105,7 @@ export function MenuItemForm({ mode, categories, action, item }: Props) {
             maxLength={2000}
             defaultValue={item?.descriptionEn ?? ""}
             placeholder="Short description shown to diners in English."
-            className={`${inputCls} resize-y`}
+            className={`${textareaCls} resize-y`}
           />
         </Field>
 
@@ -260,6 +260,12 @@ export function MenuItemForm({ mode, categories, action, item }: Props) {
 
 const inputCls =
   "w-full h-11 px-3 bg-canvas border border-hairline rounded-sm text-body placeholder:text-ink-muted focus:outline-none focus:border-action";
+
+// Separate from inputCls because the h-11 single-line height squashes
+// the first line of a multi-line textarea against the top edge. Use
+// vertical padding instead and let `rows` drive height.
+const textareaCls =
+  "w-full px-3 py-2.5 bg-canvas border border-hairline rounded-sm text-body leading-relaxed placeholder:text-ink-muted focus:outline-none focus:border-action";
 
 function Section({
   title,
