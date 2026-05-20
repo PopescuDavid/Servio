@@ -26,6 +26,7 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendPushForSession } from "@/lib/staff/push";
+import { staffTranslator } from "@/lib/staff/i18n";
 
 import {
   computeOrderTotals,
@@ -359,8 +360,15 @@ export async function placeOrder(
     name_snapshot: l.name,
     unit_price_bani_snapshot: l.unitPriceBani,
     quantity: l.quantity,
+    // Store the underlying IDs alongside the RO labels so prep boards,
+    // floor view, and bill panel can layer EN translations on top by
+    // looking up `item_options.name_en` / `item_option_choices.label_en`.
+    // Existing rows that pre-date this snapshot field simply render in
+    // RO (no IDs → no overlay).
     options_snapshot: l.selections.map((s) => ({
+      group_id: s.optionId,
       group_name: s.optionName,
+      choice_id: s.choiceId,
       choice_label: s.choiceLabel,
       price_delta_bani: s.priceDeltaBani,
     })),
@@ -424,12 +432,20 @@ export async function placeOrder(
   // the floor would otherwise get a buzz for a table they can't act
   // on. For the first order on a fresh session (claimed_by IS NULL),
   // we still fan out so the next chelner to look up can Preiau.
-  void sendPushForSession(restaurantId, sessionId, {
-    title: `Masa ${tbl.code} · comandă nouă`,
-    body: `${itemCount} ${itemCount === 1 ? "articol" : "articole"} · ${(totals.totalBani / 100).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} lei`,
-    url: "/dashboard/floor",
-    tag: `order-placed:${orderId}`,
-    data: { tableId, orderId, type: "order_placed" },
+  void sendPushForSession(restaurantId, sessionId, (recipientLocale) => {
+    const loc = recipientLocale ?? "ro-RO";
+    const t = staffTranslator(loc);
+    const totalLei = (totals.totalBani / 100).toLocaleString(
+      loc === "en-US" ? "en-US" : "ro-RO",
+      { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+    );
+    return {
+      title: t("push_new_order_title", { m: tbl.code }),
+      body: t("push_items_total", { n: itemCount, m: totalLei }),
+      url: "/dashboard/floor",
+      tag: `order-placed:${orderId}`,
+      data: { tableId, orderId, type: "order_placed" },
+    };
   });
 
   return {

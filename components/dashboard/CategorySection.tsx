@@ -24,6 +24,11 @@ type Props = {
     id: string;
     name: string;
     tagline: string;
+    // Owner-entered English translations. Forwarded into the rename
+    // sheet so the EN fields pre-fill instead of looking empty on every
+    // edit. NULL = not translated.
+    nameEn: string | null;
+    taglineEn: string | null;
     itemCount: number;
   };
   canMoveUp: boolean;
@@ -109,6 +114,8 @@ export function CategorySection({
             id: category.id,
             name: category.name,
             tagline: category.tagline,
+            nameEn: category.nameEn,
+            taglineEn: category.taglineEn,
           }}
           onClose={() => setEditing(false)}
         />

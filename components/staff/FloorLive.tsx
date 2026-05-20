@@ -47,8 +47,29 @@ import type {
 } from "@/lib/staff/notifications";
 import type { SessionBill } from "@/lib/orders/session-bill";
 import type { Database } from "@/lib/database.types";
+import {
+  staffTranslator,
+  isStaffEnLocale,
+  type StaffTranslator,
+} from "@/lib/staff/i18n";
 
 type MemberRole = Database["public"]["Enums"]["member_role"];
+
+// Render the line's English name when available + EN is selected,
+// otherwise fall back to the Romanian snapshot. Keeps every list
+// rendering in FloorLive on a single helper so a future change
+// (e.g. always-bilingual labels) only touches one place.
+function displayLineName(line: StaffOrderLine, isEn: boolean): string {
+  if (isEn && line.nameEn) return line.nameEn;
+  return line.name;
+}
+
+function localeFormatNumber(value: number, locale: string): string {
+  return value.toLocaleString(locale === "en-US" ? "en-US" : "ro-RO", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
 
 type Props = {
   restaurantId: string;
@@ -65,6 +86,11 @@ type Props = {
   // step in if a waiter is unavailable.
   currentUserId: string;
   currentUserRole: MemberRole;
+  // Locale resolved server-side from the `staff_locale` cookie. Drives
+  // every UI string in the floor view + the English overlay on order
+  // line names. Always one of "ro-RO" or "en-US" today, but typed as
+  // `string` so adding more locales later doesn't ripple through props.
+  locale: string;
 };
 
 // Module-scope singleton so we don't churn AudioContexts on every chime.
@@ -199,8 +225,11 @@ export function FloorLive({
   hasBarStaff,
   currentUserId,
   currentUserRole,
+  locale,
 }: Props) {
   const router = useRouter();
+  const t = useMemo(() => staffTranslator(locale), [locale]);
+  const isEn = isStaffEnLocale(locale);
   const [notifications, setNotifications] = useState(initialNotifications);
   const [tables, setTables] = useState(initialTables);
   // Sync tables when the server-rendered prop changes (e.g. after settle /
@@ -399,26 +428,31 @@ export function FloorLive({
         currentUserId={currentUserId}
         currentUserRole={currentUserRole}
         onChanged={() => router.refresh()}
+        t={t}
+        locale={locale}
+        isEn={isEn}
       />
 
       <section>
         <h3 className="text-fine uppercase tracking-wider text-white/50 mb-3">
-          Plan de sală
+          {t("floor_plan")}
         </h3>
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
           {tables.length === 0 ? (
             <p className="text-caption text-white/50 col-span-full">
-              Nu există încă mese configurate.
+              {t("no_tables_configured")}
             </p>
           ) : null}
-          {tables.map((t) => {
-            const alert = pendingTables.get(t.id);
+          {tables.map((tbl) => {
+            const alert = pendingTables.get(tbl.id);
             return (
               <TableTile
-                key={t.id}
-                table={t}
+                key={tbl.id}
+                table={tbl}
                 alerting={!!alert}
                 onOpen={(table) => setActionTableId(table.id)}
+                t={t}
+                locale={locale}
               />
             );
           })}
@@ -433,6 +467,8 @@ export function FloorLive({
             setActionTableId(null);
             router.refresh();
           }}
+          t={t}
+          locale={locale}
         />
       ) : null}
     </div>
@@ -448,6 +484,9 @@ function NotificationFeed({
   currentUserId,
   currentUserRole,
   onChanged,
+  t,
+  locale,
+  isEn,
 }: {
   notifications: StaffNotification[];
   nowMs: number | null;
@@ -455,6 +494,9 @@ function NotificationFeed({
   currentUserId: string;
   currentUserRole: MemberRole;
   onChanged: () => void;
+  t: StaffTranslator;
+  locale: string;
+  isEn: boolean;
 }) {
   // Universal visibility rule: a card claimed by anyone other than me
   // disappears from MY feed. No role-based bypass — owners/managers
@@ -482,13 +524,11 @@ function NotificationFeed({
   if (visible.length === 0) {
     return (
       <section className="bg-white/5 border border-white/10 rounded-lg p-8 text-center">
-        <p className="text-body text-white/70">
-          Nicio cerere activă. Totul e sub control.
-        </p>
+        <p className="text-body text-white/70">{t("none_active_title")}</p>
         <p className="text-fine text-white/40 mt-1">
           {hiddenClaimedCount > 0
-            ? `${hiddenClaimedCount} ${hiddenClaimedCount === 1 ? "comandă preluată" : "comenzi preluate"} de alți chelneri.`
-            : "Vei primi notificare aici și pe telefon când o masă cere ceva."}
+            ? t("none_active_with_claimed", { n: hiddenClaimedCount })
+            : t("none_active_hint")}
         </p>
       </section>
     );
@@ -521,13 +561,11 @@ function NotificationFeed({
   return (
     <section>
       <h3 className="text-fine uppercase tracking-wider text-white/50 mb-3">
-        Cereri active ({visible.length})
+        {t("requests_active")} ({visible.length})
         {hiddenClaimedCount > 0 ? (
           <span className="ml-2 text-white/35 normal-case tracking-normal font-normal">
             · {hiddenClaimedCount}{" "}
-            {hiddenClaimedCount === 1
-              ? "preluată de alt chelner"
-              : "preluate de alți chelneri"}
+            {t("claimed_by_others_suffix", { n: hiddenClaimedCount })}
           </span>
         ) : null}
       </h3>
@@ -541,6 +579,9 @@ function NotificationFeed({
             currentUserId={currentUserId}
             currentUserRole={currentUserRole}
             onChanged={onChanged}
+            t={t}
+            locale={locale}
+            isEn={isEn}
           />
         ))}
       </div>
@@ -555,6 +596,9 @@ function NotificationCard({
   currentUserId,
   currentUserRole,
   onChanged,
+  t,
+  locale,
+  isEn,
 }: {
   notification: StaffNotification;
   // null during SSR + first hydration paint; see comment on FloorLive's
@@ -564,6 +608,9 @@ function NotificationCard({
   currentUserId: string;
   currentUserRole: MemberRole;
   onChanged: () => void;
+  t: StaffTranslator;
+  locale: string;
+  isEn: boolean;
 }) {
   const [busy, startTransition] = useTransition();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -620,10 +667,10 @@ function NotificationCard({
     startTransition(async () => {
       try {
         const r = await claimNotification(fd);
-        if (!r.ok) setErrorMsg(r.error ?? "Eroare.");
+        if (!r.ok) setErrorMsg(r.error ?? t("error_generic"));
         onChanged();
       } catch {
-        setErrorMsg("Eroare. Încearcă din nou.");
+        setErrorMsg(t("error_generic"));
       }
     });
   };
@@ -637,7 +684,7 @@ function NotificationCard({
         await resolveNotification(fd);
         onChanged();
       } catch {
-        setErrorMsg("Eroare. Încearcă din nou.");
+        setErrorMsg(t("error_generic"));
       }
     });
   };
@@ -678,7 +725,7 @@ function NotificationCard({
         setBarClosedLocal(true);
         onChanged();
       } catch {
-        setErrorMsg("Eroare. Încearcă din nou.");
+        setErrorMsg(t("error_generic"));
       }
     });
   };
@@ -710,7 +757,7 @@ function NotificationCard({
       } catch {
         if (station === "kitchen") setKitchenServedLocal(false);
         else setBarServedLocal(false);
-        setErrorMsg("Eroare. Încearcă din nou.");
+        setErrorMsg(t("error_generic"));
       }
     });
   };
@@ -778,7 +825,7 @@ function NotificationCard({
         <div className="flex-1 min-w-0">
           <div className="flex items-baseline gap-2 flex-wrap min-w-0">
             <h4 className="text-body font-semibold min-w-0 break-words">
-              Masa {n.tableCode}
+              {t("table")} {n.tableCode}
               {n.tableLabel ? (
                 <span className="text-white/50 font-normal ml-2">
                   · {n.tableLabel}
@@ -794,24 +841,20 @@ function NotificationCard({
             </span>
           </div>
 
-          {/* For check_requested / cere nota: keep the existing one-line
-              summary. For order_placed / order_ready: drop the verbose
-              status text and let the pills below speak. */}
+          {/* For check_requested / "Cere nota": keep the existing one-
+              line summary. For order_placed / order_ready: drop the
+              verbose status text and let the pills below speak. */}
           {!isPlaced && n.type !== "order_ready" ? (
             <p className="text-caption text-white/70 mt-0.5">
               {total != null ? (
                 <>
-                  {(total / 100).toLocaleString("ro-RO", {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}{" "}
-                  lei
+                  {localeFormatNumber(total / 100, locale)} lei
                   {paymentMethod
-                    ? ` · ${paymentMethod === "card" ? "card" : "cash"}`
+                    ? ` · ${paymentMethod === "card" ? t("payment_card") : t("payment_cash")}`
                     : ""}
                 </>
               ) : (
-                <>Cere nota</>
+                <>{t("request_check")}</>
               )}
               {note ? (
                 <span className="text-white/50"> · „{note}"</span>
@@ -823,22 +866,17 @@ function NotificationCard({
               — gives the waiter the price/item count at a glance. */}
           {isOrder ? (
             <p className="text-caption text-white/70 mt-0.5">
-              <span className="font-medium text-white">Comandă nouă</span>
+              <span className="font-medium text-white">{t("new_order")}</span>
               {total != null ? (
                 <>
                   {" · "}
-                  {(total / 100).toLocaleString("ro-RO", {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}{" "}
-                  lei
+                  {localeFormatNumber(total / 100, locale)} lei
                 </>
               ) : null}
               {itemCount != null ? (
                 <>
                   {" · "}
-                  {itemCount}{" "}
-                  {itemCount === 1 ? "articol" : "articole"}
+                  {t("item_count", { n: itemCount })}
                 </>
               ) : null}
               {note ? (
@@ -851,21 +889,10 @@ function NotificationCard({
               the text status. Tiny info row keeps total + items handy. */}
           {(isPlaced || n.type === "order_ready") && ready.any ? (
             <p className="text-caption text-white/60 mt-0.5">
-              {itemCount != null ? (
-                <>
-                  {itemCount}{" "}
-                  {itemCount === 1 ? "articol" : "articole"}
-                </>
-              ) : null}
+              {itemCount != null ? t("item_count", { n: itemCount }) : null}
               {itemCount != null && total != null ? " · " : ""}
               {total != null ? (
-                <>
-                  {(total / 100).toLocaleString("ro-RO", {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}{" "}
-                  lei
-                </>
+                <>{localeFormatNumber(total / 100, locale)} lei</>
               ) : null}
               {note ? (
                 <span className="text-white/50"> · „{note}"</span>
@@ -880,8 +907,8 @@ function NotificationCard({
               }`}
             >
               {isClaimer
-                ? "Preluat de tine"
-                : `Preluat de #${n.claimedByEmail}`}
+                ? t("claimed_by_me")
+                : t("claimed_by_short", { m: n.claimedByEmail ?? "" })}
             </p>
           ) : null}
 
@@ -903,7 +930,7 @@ function NotificationCard({
           className="mt-3 inline-flex items-center justify-center gap-2 h-14 w-full rounded-lg bg-action text-white text-body font-semibold disabled:opacity-60"
         >
           <Hand size={22} strokeWidth={2} />
-          Preiau
+          {t("take_action")}
         </button>
       ) : null}
 
@@ -947,6 +974,7 @@ function NotificationCard({
                     : null
                 }
                 busy={busy}
+                t={t}
               />
             ) : null}
             {showKitchen ? (
@@ -959,6 +987,7 @@ function NotificationCard({
                     : null
                 }
                 busy={busy}
+                t={t}
               />
             ) : null}
           </div>
@@ -966,7 +995,11 @@ function NotificationCard({
       })()}
 
       {hasLines && expanded ? (
-        <OrderLinesPanel lines={n.orderLines ?? []} />
+        <OrderLinesPanel
+          lines={n.orderLines ?? []}
+          t={t}
+          isEn={isEn}
+        />
       ) : null}
 
       <div className="flex flex-wrap gap-2 mt-3">
@@ -982,7 +1015,7 @@ function NotificationCard({
             ) : (
               <ChevronDown size={15} strokeWidth={1.75} />
             )}
-            {expanded ? "Ascunde detalii" : "Vezi comanda"}
+            {expanded ? t("hide_details") : t("see_order")}
           </button>
         ) : null}
         {/* Resolve action only for non-order notifications (the bill
@@ -1004,7 +1037,7 @@ function NotificationCard({
             className="inline-flex items-center gap-1.5 h-10 px-4 rounded-pill bg-white/10 text-white text-caption font-medium hover:bg-white/15 disabled:opacity-60"
           >
             <CircleCheck size={15} strokeWidth={1.75} />
-            Plată finalizată
+            {t("payment_settled")}
           </button>
         ) : null}
       </div>
@@ -1022,7 +1055,15 @@ function NotificationCard({
 // grouping with bar on top and a hint banner.
 // -----------------------------------------------------------------
 
-function OrderLinesPanel({ lines }: { lines: StaffOrderLine[] }) {
+function OrderLinesPanel({
+  lines,
+  t,
+  isEn,
+}: {
+  lines: StaffOrderLine[];
+  t: StaffTranslator;
+  isEn: boolean;
+}) {
   const bar = lines.filter((l) => l.station === "bar");
   const kitchen = lines.filter((l) => l.station === "kitchen");
 
@@ -1030,26 +1071,28 @@ function OrderLinesPanel({ lines }: { lines: StaffOrderLine[] }) {
     <div className="mt-3 rounded-md border border-white/10 bg-black/20 overflow-hidden">
       {bar.length > 0 && kitchen.length > 0 ? (
         <p className="text-caption font-medium text-[#f6c453] bg-[#f6c453]/10 px-3 py-2 border-b border-white/10">
-          Bauturile întâi, apoi mâncarea.
+          {t("drinks_first_food_after")}
         </p>
       ) : null}
 
       {bar.length > 0 ? (
         <StationGroup
-          title="Bar"
+          title={t("station_bar")}
           icon={<GlassWater size={14} strokeWidth={1.75} />}
           accent="text-[#7dd3fc]"
           lines={bar}
+          isEn={isEn}
         />
       ) : null}
 
       {kitchen.length > 0 ? (
         <StationGroup
-          title="Bucătărie"
+          title={t("station_kitchen")}
           icon={<UtensilsCrossed size={14} strokeWidth={1.75} />}
           accent="text-[#f6c453]"
           lines={kitchen}
           divider={bar.length > 0}
+          isEn={isEn}
         />
       ) : null}
     </div>
@@ -1062,12 +1105,14 @@ function StationGroup({
   accent,
   lines,
   divider = false,
+  isEn,
 }: {
   title: string;
   icon: React.ReactNode;
   accent: string;
   lines: StaffOrderLine[];
   divider?: boolean;
+  isEn: boolean;
 }) {
   return (
     <div className={divider ? "border-t border-white/10" : ""}>
@@ -1081,7 +1126,7 @@ function StationGroup({
         {lines.map((l) => (
           <li key={l.id} className="text-body text-white">
             <span className="tabular-nums text-white/70 mr-2">{l.quantity}×</span>
-            <span className="font-medium">{l.name}</span>
+            <span className="font-medium">{displayLineName(l, isEn)}</span>
             {l.selections.length > 0 ? (
               <span className="text-white/65">
                 {" "}
@@ -1117,24 +1162,20 @@ function StationPill({
   needsBarTap,
   tapToReady,
   busy,
+  t,
 }: {
   station: "kitchen" | "bar";
   ready: boolean;
-  // Provided iff `ready === true` AND the waiter is allowed to act
-  // (order claimed). Tapping the green pill calls this to mark the
-  // station served.
   onServe?: (() => void) | null;
-  // True for the no-bartender bar in pending state. Drives the visual
-  // (yellow). The pill is only INTERACTIVE if `tapToReady` is also set
-  // — otherwise it renders as a display-only yellow tag, waiting for
-  // the waiter to claim the order.
   needsBarTap?: boolean;
   tapToReady?: (() => void) | null;
   busy?: boolean;
+  t: StaffTranslator;
 }) {
   const isBar = station === "bar";
   const StationIcon = isBar ? Martini : ChefHat;
-  const label = isBar ? "Bar" : "Bucătărie";
+  const label = isBar ? t("station_bar") : t("station_kitchen");
+  const readyLabel = t("station_ready_label", { m: label });
 
   // Ready + tap-to-serve: the dominant interactive state.
   if (ready && onServe) {
@@ -1144,33 +1185,30 @@ function StationPill({
         disabled={busy}
         onClick={onServe}
         className="flex flex-col items-center justify-center gap-1 h-20 rounded-md bg-[#1f7a3a] hover:bg-[#1a6831] disabled:opacity-60 text-white active:scale-[0.98] transition-transform"
-        title={`Apasă după ce servești ${label.toLowerCase()}`}
+        title={t("station_ready_hint")}
       >
         <span className="font-display font-semibold uppercase tracking-wider text-body flex items-center gap-2 leading-none">
           <Check size={22} strokeWidth={2.75} />
-          {label} gata
+          {readyLabel}
         </span>
         <span className="text-caption text-white/85 uppercase tracking-wider leading-none">
-          apasă după ce servești
+          {t("station_ready_hint")}
         </span>
       </button>
     );
   }
 
-  // Ready but locked (no claim yet): green display only — communicates
-  // "this is ready" without offering the serve action prematurely.
   if (ready) {
     return (
       <div className="flex items-center justify-center gap-2 h-20 rounded-md bg-[#1f7a3a]/25 border-2 border-[#1f7a3a]/60 text-[#9ce0b3]">
         <Check size={24} strokeWidth={2.75} />
         <span className="font-display font-semibold uppercase tracking-wider text-body">
-          {label} gata
+          {readyLabel}
         </span>
       </div>
     );
   }
 
-  // No-bartender bar awaiting waiter pickup. Interactive variant.
   if (needsBarTap && tapToReady) {
     return (
       <button
@@ -1178,20 +1216,19 @@ function StationPill({
         disabled={busy}
         onClick={tapToReady}
         className="flex flex-col items-center justify-center gap-1 h-20 rounded-md bg-[#f6c453]/15 border-2 border-[#f6c453]/55 text-[#f6c453] disabled:opacity-60 hover:bg-[#f6c453]/25 active:scale-[0.98] transition-transform"
-        title="Apasă când iei băuturile"
+        title={t("station_take_drinks_hint")}
       >
         <span className="font-display font-semibold uppercase tracking-wider text-body flex items-center gap-2 leading-none">
           <StationIcon size={22} strokeWidth={1.75} />
-          Apasă · {label}
+          {t("station_take_drinks_label", { m: label })}
         </span>
         <span className="text-caption text-[#f6c453]/85 uppercase tracking-wider leading-none">
-          când iei băuturile
+          {t("station_take_drinks_hint")}
         </span>
       </button>
     );
   }
 
-  // No-bartender bar but locked (no claim): yellow display only.
   if (needsBarTap) {
     return (
       <div className="flex items-center justify-center gap-2 h-20 rounded-md bg-[#f6c453]/10 border-2 border-[#f6c453]/40 text-[#f6c453]/85">
@@ -1200,13 +1237,12 @@ function StationPill({
           {label}
         </span>
         <span className="text-caption text-[#f6c453]/70 normal-case tracking-normal font-normal">
-          de ridicat
+          {t("station_pickup_hint")}
         </span>
       </div>
     );
   }
 
-  // Pending: gray, inert, just status.
   return (
     <div className="flex items-center justify-center gap-2 h-20 rounded-md bg-white/[0.04] border-2 border-white/10 text-white/55">
       <Clock size={24} strokeWidth={1.75} />
@@ -1214,7 +1250,7 @@ function StationPill({
         {label}
       </span>
       <span className="text-caption text-white/45 normal-case tracking-normal font-normal">
-        pregătește
+        {t("station_preparing_hint")}
       </span>
     </div>
   );
@@ -1226,10 +1262,14 @@ function TableTile({
   table,
   alerting,
   onOpen,
+  t,
+  locale,
 }: {
   table: StaffTable;
   alerting: boolean;
   onOpen: (table: StaffTable) => void;
+  t: StaffTranslator;
+  locale: string;
 }) {
   const hasSession = table.activeSessionId !== null;
   const hasBill = table.orderCount > 0;
@@ -1256,14 +1296,10 @@ function TableTile({
       {hasBill ? (
         <div className="text-fine text-white min-w-0">
           <div className="font-semibold tabular-nums truncate">
-            {(table.currentBillBani / 100).toLocaleString("ro-RO", {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            })}{" "}
-            lei
+            {localeFormatNumber(table.currentBillBani / 100, locale)} lei
           </div>
           <div className="text-white/60 truncate">
-            {table.orderCount} {table.orderCount === 1 ? "comandă" : "comenzi"}
+            {t("order_count", { n: table.orderCount })}
           </div>
         </div>
       ) : (
@@ -1286,10 +1322,14 @@ function TableActionSheet({
   table,
   onClose,
   onResolved,
+  t,
+  locale,
 }: {
   table: StaffTable;
   onClose: () => void;
   onResolved: () => void;
+  t: StaffTranslator;
+  locale: string;
 }) {
   const [busy, startTransition] = useTransition();
   const [confirm, setConfirm] = useState<"settle" | "abandon" | null>(null);
@@ -1317,7 +1357,7 @@ function TableActionSheet({
     setBillState((s) => (bill ? s : "loading"));
     (async () => {
       try {
-        const r = await getTableBillForStaff(table.id);
+        const r = await getTableBillForStaff(table.id, locale);
         if (cancelled) return;
         if (!r.ok) {
           setBillState("error");
@@ -1339,14 +1379,12 @@ function TableActionSheet({
     table.activeSessionId,
     table.orderCount,
     table.currentBillBani,
+    locale,
   ]);
 
   const hasSession = table.activeSessionId !== null;
   const hasBill = table.orderCount > 0;
-  const billLei = (table.currentBillBani / 100).toLocaleString("ro-RO", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  const billLei = localeFormatNumber(table.currentBillBani / 100, locale);
 
   // Settle gate: matches the server-side check in `settleTableDirect`.
   // Fail closed — until we have a confirmed bill snapshot we don't know
@@ -1363,14 +1401,10 @@ function TableActionSheet({
     if (!hasUnservedItems) return null;
     const parts: string[] = [];
     if (readyItems > 0) {
-      parts.push(
-        `${readyItems} ${readyItems === 1 ? "articol" : "articole"} de ridicat de la pass`
-      );
+      parts.push(t("unserved_ready", { n: readyItems }));
     }
     if (preparingItems > 0) {
-      parts.push(
-        `${preparingItems} ${preparingItems === 1 ? "articol" : "articole"} încă în pregătire`
-      );
+      parts.push(t("unserved_preparing", { n: preparingItems }));
     }
     return parts.join(" · ");
   })();
@@ -1384,12 +1418,12 @@ function TableActionSheet({
       try {
         const r = await settleTableDirect(fd);
         if (!r.ok) {
-          setErrorMsg(r.error ?? "Eroare.");
+          setErrorMsg(r.error ?? t("error_generic"));
           return;
         }
         onResolved();
       } catch {
-        setErrorMsg("Eroare. Încearcă din nou.");
+        setErrorMsg(t("error_generic"));
       }
     });
   };
@@ -1403,12 +1437,12 @@ function TableActionSheet({
       try {
         const r = await abandonTable(fd);
         if (!r.ok) {
-          setErrorMsg(r.error ?? "Eroare.");
+          setErrorMsg(r.error ?? t("error_generic"));
           return;
         }
         onResolved();
       } catch {
-        setErrorMsg("Eroare. Încearcă din nou.");
+        setErrorMsg(t("error_generic"));
       }
     });
   };
@@ -1421,7 +1455,7 @@ function TableActionSheet({
     >
       <button
         type="button"
-        aria-label="Închide"
+        aria-label={t("close_aria")}
         onClick={onClose}
         className="absolute inset-0 bg-black/50"
       />
@@ -1435,7 +1469,7 @@ function TableActionSheet({
                 global heading color (#1d1d1f) and disappear on the dark
                 sheet background. */}
             <div className="text-tagline font-display font-semibold text-white break-words">
-              Masa {table.code}
+              {t("table")} {table.code}
               {table.label ? (
                 <span className="text-white/55 font-normal ml-2">
                   · {table.label}
@@ -1444,16 +1478,16 @@ function TableActionSheet({
             </div>
             <p className="text-caption text-white/65 mt-1 tabular-nums">
               {hasBill
-                ? `${billLei} lei · ${table.orderCount} ${table.orderCount === 1 ? "comandă" : "comenzi"}`
+                ? `${billLei} lei · ${t("order_count", { n: table.orderCount })}`
                 : hasSession
-                  ? "Sesiune deschisă, fără comenzi încă"
-                  : "Masă goală"}
+                  ? t("session_no_orders")
+                  : t("table_empty")}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Închide"
+            aria-label={t("close_aria")}
             className="shrink-0 w-11 h-11 rounded-full flex items-center justify-center text-white/60 hover:bg-white/10"
           >
             <X size={18} strokeWidth={1.75} />
@@ -1465,12 +1499,17 @@ function TableActionSheet({
         ) : null}
 
         {hasSession && hasBill ? (
-          <TableBillPanel state={billState} bill={bill} />
+          <TableBillPanel
+            state={billState}
+            bill={bill}
+            t={t}
+            locale={locale}
+          />
         ) : null}
 
         {!hasSession ? (
           <p className="mt-5 text-caption text-white/60">
-            Masa nu are sesiune activă. Diner-ul scanează QR-ul ca să comande.
+            {t("no_active_session")}
           </p>
         ) : confirm === null ? (
           <div className="mt-5 flex flex-col gap-2">
@@ -1480,7 +1519,7 @@ function TableActionSheet({
               onClick={() => setConfirm("settle")}
               className="h-12 rounded-pill bg-action text-white text-body font-medium disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              Confirmă plata
+              {t("confirm_payment")}
               {hasBill ? ` · ${billLei} lei` : ""}
             </button>
             <button
@@ -1489,24 +1528,24 @@ function TableActionSheet({
               onClick={() => setConfirm("abandon")}
               className="h-12 rounded-pill border border-white/20 text-white text-body hover:bg-white/5"
             >
-              Eliberează masa (fără plată)
+              {t("release_table")}
             </button>
             {!hasBill ? (
               <p className="mt-1 text-fine text-white/50 text-center">
-                Confirmarea plății devine disponibilă după prima comandă.
+                {t("payment_after_first_order")}
               </p>
             ) : hasUnservedItems ? (
               <p className="mt-1 text-fine text-[#f6c453] text-center">
-                Nu poți închide masa încă: {unservedReason}. Marchează totul
-                „servit" întâi.
+                {t("cannot_close_unserved_prefix")} {unservedReason}
+                {t("cannot_close_unserved_suffix")}
               </p>
             ) : billState === "loading" ? (
               <p className="mt-1 text-fine text-white/50 text-center">
-                Se verifică starea comenzilor…
+                {t("checking_orders")}
               </p>
             ) : billState === "error" ? (
               <p className="mt-1 text-fine text-[#f6c453] text-center">
-                Nu am putut verifica starea comenzilor. Reîncearcă.
+                {t("check_orders_failed")}
               </p>
             ) : null}
           </div>
@@ -1514,8 +1553,8 @@ function TableActionSheet({
           <div className="mt-5">
             <p className="text-body text-white/80 mb-4">
               {confirm === "settle"
-                ? `Confirmi că nota de ${billLei} lei a fost plătită? Comenzile devin „plătite" și masa se închide.`
-                : `Eliberezi masa fără să încasezi? Comenzile devin „anulate" — folosește asta doar dacă grupul a plecat fără să plătească.`}
+                ? t("confirm_settle_question", { m: billLei })
+                : t("confirm_abandon_question")}
             </p>
             <div className="flex gap-2">
               <button
@@ -1524,7 +1563,7 @@ function TableActionSheet({
                 onClick={() => setConfirm(null)}
                 className="flex-1 h-11 rounded-pill border border-white/20 text-white text-caption hover:bg-white/5"
               >
-                Înapoi
+                {t("back")}
               </button>
               <button
                 type="button"
@@ -1536,7 +1575,7 @@ function TableActionSheet({
                     : "bg-[#b8331d]"
                 }`}
               >
-                {busy ? "Se procesează…" : "Confirm"}
+                {busy ? t("processing") : t("confirm")}
               </button>
             </div>
           </div>
@@ -1560,43 +1599,41 @@ function TableActionSheet({
 function TableBillPanel({
   state,
   bill,
+  t,
+  locale,
 }: {
   state: "idle" | "loading" | "error";
   bill: SessionBill | null;
+  t: StaffTranslator;
+  locale: string;
 }) {
   if (state === "loading") {
     return (
       <div className="mt-4 rounded-md border border-white/10 bg-white/[0.03] p-4 text-fine text-white/60">
-        Se încarcă detaliile…
+        {t("bill_loading")}
       </div>
     );
   }
   if (state === "error") {
     return (
       <div className="mt-4 rounded-md border border-[#b8331d]/40 bg-[#3a1a14] p-3 text-fine text-[#ff8a72]">
-        Nu am putut încărca detaliile mesei. Încearcă să închizi și să redeschizi.
+        {t("bill_error")}
       </div>
     );
   }
   if (!bill || bill.orders.length === 0) return null;
 
-  const totalLei = (n: number) =>
-    (n / 100).toLocaleString("ro-RO", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
+  const totalLei = (n: number) => localeFormatNumber(n / 100, locale);
 
   return (
     <div className="mt-4 rounded-md border border-white/10 bg-white/[0.03] overflow-hidden">
       <header className="px-4 py-3 border-b border-white/10 flex items-baseline justify-between gap-3">
         <span className="text-caption uppercase tracking-wider text-white/65 font-semibold">
-          Detalii comandă
+          {t("bill_section_title")}
         </span>
         <span className="text-caption text-white/65 tabular-nums">
-          {bill.orderCount}{" "}
-          {bill.orderCount === 1 ? "comandă" : "comenzi"} ·{" "}
-          {bill.itemCount}{" "}
-          {bill.itemCount === 1 ? "articol" : "articole"}
+          {t("bill_orders", { n: bill.orderCount })} ·{" "}
+          {t("bill_items", { n: bill.itemCount })}
         </span>
       </header>
 
@@ -1606,12 +1643,12 @@ function TableBillPanel({
             <div className="flex items-baseline justify-between gap-3 mb-2.5">
               <div className="flex items-baseline gap-2 flex-wrap">
                 <span className="text-body font-semibold text-white">
-                  Comanda #{idx + 1}
+                  {t("order_label")} #{idx + 1}
                 </span>
                 <span className="text-caption text-white/55 tabular-nums">
-                  {formatOrderTime(order.createdAt)}
+                  {formatOrderTime(order.createdAt, locale)}
                 </span>
-                <OrderStatusPill status={order.status} />
+                <OrderStatusPill status={order.status} t={t} />
               </div>
               <span className="text-body font-semibold tabular-nums text-white">
                 {totalLei(order.totalBani)} lei
@@ -1629,7 +1666,7 @@ function TableBillPanel({
                   </span>
                   <div className="flex-1 min-w-0">
                     <span className="text-white">{line.name}</span>
-                    <ItemStatusBadge status={line.status} />
+                    <ItemStatusBadge status={line.status} t={t} />
                     {line.selections.length > 0 ? (
                       <span className="block text-caption text-white/60 mt-0.5">
                         {line.selections.map((s) => s.label).join(" · ")}
@@ -1647,16 +1684,24 @@ function TableBillPanel({
       </ul>
 
       <footer className="px-4 py-3.5 border-t border-white/10 flex flex-col gap-1.5 text-caption">
-        <BillRow label="Subtotal" value={`${totalLei(bill.subtotalBani)} lei`} />
-        <BillRow label="TVA" value={`${totalLei(bill.taxBani)} lei`} />
+        <BillRow
+          label={t("bill_subtotal")}
+          value={`${totalLei(bill.subtotalBani)} lei`}
+        />
+        <BillRow
+          label={t("bill_vat")}
+          value={`${totalLei(bill.taxBani)} lei`}
+        />
         {bill.serviceChargeBani > 0 ? (
           <BillRow
-            label="Service"
+            label={t("bill_service")}
             value={`${totalLei(bill.serviceChargeBani)} lei`}
           />
         ) : null}
         <div className="flex items-baseline justify-between pt-2.5 mt-1.5 border-t border-white/10">
-          <span className="text-body font-semibold text-white">Total</span>
+          <span className="text-body font-semibold text-white">
+            {t("bill_total")}
+          </span>
           <span className="text-body font-semibold tabular-nums text-white">
             {totalLei(bill.totalBani)} lei
           </span>
@@ -1679,19 +1724,25 @@ function BillRow({ label, value }: { label: string; value: string }) {
 // badge so the common case stays visually clean — the presence of a
 // badge is the "still owed to the table" signal that pairs with the
 // disabled settle button.
-function ItemStatusBadge({ status }: { status: string }) {
+function ItemStatusBadge({
+  status,
+  t,
+}: {
+  status: string;
+  t: StaffTranslator;
+}) {
   if (status === "served" || status === "cancelled") return null;
   const map: Record<string, { label: string; cls: string }> = {
     pending: {
-      label: "în pregătire",
+      label: t("item_status_preparing"),
       cls: "bg-[#f6c453]/15 text-[#f6c453]",
     },
     preparing: {
-      label: "în pregătire",
+      label: t("item_status_preparing"),
       cls: "bg-[#f6c453]/15 text-[#f6c453]",
     },
     ready: {
-      label: "de ridicat",
+      label: t("item_status_ready"),
       cls: "bg-[#7dd3fc]/15 text-[#7dd3fc]",
     },
   };
@@ -1706,22 +1757,36 @@ function ItemStatusBadge({ status }: { status: string }) {
   );
 }
 
-function OrderStatusPill({ status }: { status: string }) {
-  // Map DB statuses to short Romanian labels + a subtle tonal pill.
+function OrderStatusPill({
+  status,
+  t,
+}: {
+  status: string;
+  t: StaffTranslator;
+}) {
   // Unknown statuses fall through to a neutral grey pill so the panel
   // never crashes if a new enum value lands.
   const map: Record<string, { label: string; cls: string }> = {
     pending_payment: {
-      label: "în așteptare",
+      label: t("order_status_pending_payment"),
       cls: "bg-white/10 text-white/70",
     },
-    paid: { label: "plătită", cls: "bg-[#1f7a3a]/25 text-[#9ce0b3]" },
+    paid: {
+      label: t("order_status_paid"),
+      cls: "bg-[#1f7a3a]/25 text-[#9ce0b3]",
+    },
     preparing: {
-      label: "se pregătește",
+      label: t("order_status_preparing"),
       cls: "bg-[#f6c453]/15 text-[#f6c453]",
     },
-    ready: { label: "gata", cls: "bg-[#7dd3fc]/15 text-[#7dd3fc]" },
-    served: { label: "servit", cls: "bg-[#1f7a3a]/25 text-[#9ce0b3]" },
+    ready: {
+      label: t("order_status_ready"),
+      cls: "bg-[#7dd3fc]/15 text-[#7dd3fc]",
+    },
+    served: {
+      label: t("order_status_served"),
+      cls: "bg-[#1f7a3a]/25 text-[#9ce0b3]",
+    },
   };
   const entry = map[status] ?? {
     label: status,
@@ -1736,9 +1801,9 @@ function OrderStatusPill({ status }: { status: string }) {
   );
 }
 
-function formatOrderTime(iso: string): string {
+function formatOrderTime(iso: string, locale: string): string {
   try {
-    return new Intl.DateTimeFormat("ro-RO", {
+    return new Intl.DateTimeFormat(locale === "en-US" ? "en-US" : "ro-RO", {
       hour: "2-digit",
       minute: "2-digit",
     }).format(new Date(iso));

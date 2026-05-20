@@ -30,7 +30,15 @@ type Mode = "create" | "rename";
 type Props = {
   mode: Mode;
   // For rename: the row being edited. Ignored when mode === "create".
-  category?: { id: string; name: string; tagline: string };
+  // `nameEn` / `taglineEn` are nullable — empty string means "not
+  // translated"; the diner-side falls back to RO when this is null.
+  category?: {
+    id: string;
+    name: string;
+    tagline: string;
+    nameEn?: string | null;
+    taglineEn?: string | null;
+  };
   onClose: () => void;
   // Called after a successful create/rename so the page can clear its
   // open-state and let revalidation run.
@@ -40,6 +48,8 @@ type Props = {
 export function CategoryFormSheet({ mode, category, onClose, onSaved }: Props) {
   const [name, setName] = useState(category?.name ?? "");
   const [tagline, setTagline] = useState(category?.tagline ?? "");
+  const [nameEn, setNameEn] = useState(category?.nameEn ?? "");
+  const [taglineEn, setTaglineEn] = useState(category?.taglineEn ?? "");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -58,6 +68,8 @@ export function CategoryFormSheet({ mode, category, onClose, onSaved }: Props) {
     const fd = new FormData();
     fd.append("name", name);
     fd.append("tagline", tagline);
+    fd.append("name_en", nameEn);
+    fd.append("tagline_en", taglineEn);
     if (mode === "rename" && category) fd.append("id", category.id);
 
     startTransition(async () => {
@@ -140,6 +152,34 @@ export function CategoryFormSheet({ mode, category, onClose, onSaved }: Props) {
               value={tagline}
               onChange={(e) => setTagline(e.target.value.slice(0, 200))}
               placeholder="ex. servite reci, perfecte ca aperitiv"
+              maxLength={200}
+              className="w-full h-11 px-3 bg-canvas border border-hairline rounded-sm text-body placeholder:text-ink-muted focus:outline-none focus:border-action"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1.5">
+            <span className="text-caption text-ink-80">
+              Name (English)
+              <span className="text-fine text-ink-muted ml-2">opțional, afișat când clientul comută meniul pe EN</span>
+            </span>
+            <input
+              value={nameEn}
+              onChange={(e) => setNameEn(e.target.value.slice(0, 80))}
+              placeholder="e.g. Cold appetizers"
+              maxLength={80}
+              className="w-full h-11 px-3 bg-canvas border border-hairline rounded-sm text-body placeholder:text-ink-muted focus:outline-none focus:border-action"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1.5">
+            <span className="text-caption text-ink-80">
+              Subtitle (English)
+              <span className="text-fine text-ink-muted ml-2">opțional, afișat sub nume la EN</span>
+            </span>
+            <input
+              value={taglineEn}
+              onChange={(e) => setTaglineEn(e.target.value.slice(0, 200))}
+              placeholder="e.g. served cold, perfect to start"
               maxLength={200}
               className="w-full h-11 px-3 bg-canvas border border-hairline rounded-sm text-body placeholder:text-ink-muted focus:outline-none focus:border-action"
             />

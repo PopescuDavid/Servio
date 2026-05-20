@@ -39,6 +39,8 @@ type Section = {
   id: string;
   name: string;
   tagline: string;
+  nameEn: string | null;
+  taglineEn: string | null;
   itemCount: number;
   content: React.ReactNode;
 };
@@ -111,6 +113,8 @@ export function CategoryList({ sections }: { sections: Section[] }) {
             id: s.id,
             name: s.name,
             tagline: s.tagline,
+            nameEn: s.nameEn,
+            taglineEn: s.taglineEn,
             itemCount: s.itemCount,
           }}
           canMoveUp={idx > 0}

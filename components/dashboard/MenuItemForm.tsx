@@ -56,6 +56,19 @@ export function MenuItemForm({ mode, categories, action, item }: Props) {
           />
         </Field>
 
+        <Field
+          label="Name (English)"
+          hint="Opțional — afișat când clientul comută meniul pe EN. Gol = se afișează numele în română."
+        >
+          <input
+            name="name_en"
+            maxLength={120}
+            defaultValue={item?.nameEn ?? ""}
+            placeholder="e.g. Margherita Pizza"
+            className={inputCls}
+          />
+        </Field>
+
         <Field label="Categoria" required>
           <select
             name="category_id"
@@ -82,12 +95,39 @@ export function MenuItemForm({ mode, categories, action, item }: Props) {
           />
         </Field>
 
+        <Field
+          label="Description (English)"
+          hint="Opțional — afișat la EN. Gol = se afișează descrierea în română."
+        >
+          <textarea
+            name="description_en"
+            rows={3}
+            maxLength={2000}
+            defaultValue={item?.descriptionEn ?? ""}
+            placeholder="Short description shown to diners in English."
+            className={`${inputCls} resize-y`}
+          />
+        </Field>
+
         <Field label="Etichetă (opțional)" hint="ex. „Vegan”, „Picant”, „Nou”">
           <input
             name="tag"
             maxLength={40}
             defaultValue={item?.tag ?? ""}
             placeholder="opțional"
+            className={inputCls}
+          />
+        </Field>
+
+        <Field
+          label="Tag (English)"
+          hint="Opțional — afișat când clientul comută meniul pe EN. Gol = se afișează eticheta în română."
+        >
+          <input
+            name="tag_en"
+            maxLength={40}
+            defaultValue={item?.tagEn ?? ""}
+            placeholder={'e.g. "Vegan", "Spicy", "New"'}
             className={inputCls}
           />
         </Field>

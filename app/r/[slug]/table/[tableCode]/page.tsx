@@ -1,9 +1,23 @@
 import { notFound } from "next/navigation";
+import { cookies } from "next/headers";
 import type { Metadata } from "next";
 
 import { loadDinerMenu } from "@/lib/menu/load";
 import { loadSessionBillBySlug } from "@/lib/orders/session-bill";
 import { DinerMenu } from "./DinerMenu";
+
+// Diner-side language toggle persists its choice in this cookie. We
+// read it once per render and pass the resolved locale to the menu
+// loader (server-side EN swap) and to LocaleProvider (client-side UI
+// strings). When unset we fall through to the restaurant's configured
+// `locale`, which is `ro-RO` for every restaurant in v1.
+const LOCALE_COOKIE = "diner_locale";
+function resolveLocale(restaurantLocale: string): string {
+  const cookie = cookies().get(LOCALE_COOKIE)?.value;
+  if (cookie === "en") return "en-US";
+  if (cookie === "ro") return "ro-RO";
+  return restaurantLocale;
+}
 
 export const dynamic = "force-dynamic";
 
@@ -78,9 +92,23 @@ export async function generateMetadata({
 export default async function DinerPage({ params }: { params: Params }) {
   const { slug, tableCode } = params;
 
+  // Two-phase load: fetch the canonical restaurant first to read its
+  // configured locale (the default when the diner hasn't toggled),
+  // resolve the effective locale from cookie+default, then re-load
+  // the menu with that locale so the body renders in the right
+  // language. The second call is free — `loadDinerMenu` is wrapped
+  // in React `cache()` keyed on (slug, locale), so canonical-locale
+  // pages reuse the first fetch verbatim, and EN pages bear one DB
+  // roundtrip total. session-bill runs in parallel either way.
+  const baseRestaurant = await loadDinerMenu(slug);
+  if (!baseRestaurant) notFound();
+  const locale = resolveLocale(baseRestaurant.locale);
+
   const [restaurant, sessionBill] = await Promise.all([
-    loadDinerMenu(slug),
-    loadSessionBillBySlug(slug, tableCode),
+    locale === baseRestaurant.locale
+      ? Promise.resolve(baseRestaurant)
+      : loadDinerMenu(slug, locale),
+    loadSessionBillBySlug(slug, tableCode, locale),
   ]);
   if (!restaurant) notFound();
 
@@ -89,6 +117,7 @@ export default async function DinerPage({ params }: { params: Params }) {
       restaurant={restaurant}
       tableCode={tableCode}
       sessionBill={sessionBill}
+      locale={locale}
     />
   );
 }

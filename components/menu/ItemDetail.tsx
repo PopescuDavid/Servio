@@ -7,6 +7,7 @@
 import { useState } from "react";
 import { Plus, Minus, X } from "lucide-react";
 import type { Item, ItemOption } from "@/lib/menu/types";
+import type { StringKey } from "@/lib/menu/i18n";
 import { formatPortion } from "@/lib/menu/format";
 import { useCart, type CartLine, type CartSelection } from "./CartProvider";
 import { useLocale } from "./LocaleProvider";
@@ -224,7 +225,9 @@ export function ItemDetail({ item, editingIndex, initialLine, onClose }: Props) 
           {item.allergens.length > 0 ? (
             <p className="text-caption text-ink-muted">
               <span className="font-semibold text-ink">{t("contains")}:</span>{" "}
-              {item.allergens.join(", ")}
+              {item.allergens
+                .map((a) => t(`allergen_${a}` as StringKey))
+                .join(", ")}
             </p>
           ) : null}
 

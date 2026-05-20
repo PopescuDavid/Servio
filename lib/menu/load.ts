@@ -37,10 +37,24 @@ const DEFAULT_ITEM: Pair = ["#fff8e1", "#f4d28a"];
 // Each select clause is a single-line literal so Supabase's typegen can parse
 // the column list at compile time and give us proper Row types.
 const RESTAURANT_COLS = "id, slug, name, brand_mark, logo_url, currency, locale, session_mode, is_accepting_orders, tax_rate_bps, min_order_bani, service_charge_bps, accepts_card, accepts_cash, support_email, support_phone, address, city, menu_version" as const;
-const CATEGORY_COLS = "id, name, tagline, theme, hero_img_colors, image_url, position" as const;
-const ITEM_COLS = "id, category_id, name, description, price_bani, tag, image_url, img_colors, allergens, weight_grams, volume_ml, position" as const;
-const OPTION_COLS = "id, item_id, name, kind, is_required, position" as const;
-const CHOICE_COLS = "id, item_option_id, label, price_delta_bani, position, is_default" as const;
+const CATEGORY_COLS = "id, name, name_en, tagline, tagline_en, theme, hero_img_colors, image_url, position" as const;
+const ITEM_COLS = "id, category_id, name, name_en, description, description_en, price_bani, tag, tag_en, image_url, img_colors, allergens, weight_grams, volume_ml, position" as const;
+const OPTION_COLS = "id, item_id, name, name_en, kind, is_required, position" as const;
+const CHOICE_COLS = "id, item_option_id, label, label_en, price_delta_bani, position, is_default" as const;
+
+// EN-fallback helper. `useEn` is true only when the diner chose an
+// English locale; otherwise we always return the canonical Romanian
+// value. When EN is null or whitespace-only, we fall back to RO so
+// untranslated items render seamlessly instead of going blank.
+function pickEn(
+  en: string | null | undefined,
+  ro: string,
+  useEn: boolean
+): string {
+  if (!useEn) return ro;
+  const trimmed = en?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : ro;
+}
 
 // `cache()` deduplicates calls within a single React server-render
 // request. generateMetadata on app/r/[slug]/table/[tableCode]/page.tsx
@@ -50,9 +64,19 @@ const CHOICE_COLS = "id, item_option_id, label, price_delta_bani, position, is_d
 // generateMetadata fires first, the result is memoised by slug, and
 // the page consumer gets the same Promise back without a second
 // roundtrip. Cache scope is the request — no cross-request leakage.
+//
+// The optional `locale` argument participates in the cache key — same
+// (slug, locale) pair dedupes; different locales fetch and shape
+// independently. Pass `'en-US'` (or any "en*") to receive English
+// strings on translated rows; anything else (including undefined and
+// `'ro-RO'`) keeps the canonical Romanian. Untranslated rows always
+// fall back to RO regardless of locale.
 export const loadDinerMenu = cache(async (
-  slug: string
+  slug: string,
+  locale?: string
 ): Promise<Restaurant | null> => {
+  const useEn =
+    typeof locale === "string" && locale.toLowerCase().startsWith("en");
   const supabase = createClient();
 
   // 1) Restaurant — anon view filters by is_published.
@@ -122,7 +146,7 @@ export const loadDinerMenu = cache(async (
     const list = choicesByOption.get(c.item_option_id) ?? [];
     list.push({
       id: c.id,
-      label: c.label ?? "",
+      label: pickEn(c.label_en, c.label ?? "", useEn),
       priceDeltaBani: c.price_delta_bani ?? 0,
       isDefault: c.is_default ?? false,
     });
@@ -135,7 +159,7 @@ export const loadDinerMenu = cache(async (
     if (!o.id || !o.item_id) continue;
     const opt: ItemOption = {
       id: o.id,
-      name: o.name ?? "",
+      name: pickEn(o.name_en, o.name ?? "", useEn),
       kind: o.kind ?? "single",
       isRequired: o.is_required ?? false,
       choices: choicesByOption.get(o.id) ?? [],
@@ -152,10 +176,13 @@ export const loadDinerMenu = cache(async (
     const item: Item = {
       id: r.id,
       categoryId: r.category_id,
-      name: r.name ?? "",
-      description: r.description ?? "",
+      name: pickEn(r.name_en, r.name ?? "", useEn),
+      description: pickEn(r.description_en, r.description ?? "", useEn),
       priceBani: r.price_bani ?? 0,
-      tag: r.tag,
+      // pickEn returns "" for an empty canonical, but `tag` is
+      // nullable downstream — preserve null so the UI's "no tag"
+      // branch still triggers cleanly.
+      tag: useEn && r.tag_en && r.tag_en.trim().length > 0 ? r.tag_en : r.tag,
       imageUrl: r.image_url ?? null,
       imgColors: asPair(r.img_colors, DEFAULT_ITEM),
       allergens: r.allergens ?? [],
@@ -172,8 +199,8 @@ export const loadDinerMenu = cache(async (
     .filter((c): c is typeof c & { id: string } => c.id != null)
     .map<Category>((c) => ({
       id: c.id,
-      name: c.name ?? "",
-      tagline: c.tagline ?? "",
+      name: pickEn(c.name_en, c.name ?? "", useEn),
+      tagline: pickEn(c.tagline_en, c.tagline ?? "", useEn),
       theme: c.theme ?? "light",
       heroImgColors: asPair(c.hero_img_colors, DEFAULT_HERO),
       imageUrl: c.image_url ?? null,

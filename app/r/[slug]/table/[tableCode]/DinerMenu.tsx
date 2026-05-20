@@ -37,6 +37,11 @@ type Props = {
   restaurant: Restaurant;
   tableCode: string;
   sessionBill: SessionBill | null;
+  // Effective diner locale resolved from the `diner_locale` cookie on
+  // the server, falling back to the restaurant's configured locale
+  // when unset. Drives both the menu body (translations applied in
+  // `loadDinerMenu`) and the UI strings (passed into LocaleProvider).
+  locale: string;
 };
 
 // Build a DOM-safe section id from the category UUID. UUIDs are already
@@ -47,9 +52,9 @@ function sectionIdFor(categoryId: string): string {
   return `cat-${categoryId}`;
 }
 
-export function DinerMenu({ restaurant, tableCode, sessionBill }: Props) {
+export function DinerMenu({ restaurant, tableCode, sessionBill, locale }: Props) {
   return (
-    <LocaleProvider locale={restaurant.locale} currency={restaurant.currency}>
+    <LocaleProvider locale={locale} currency={restaurant.currency}>
       <CartProvider restaurantId={restaurant.id} tableCode={tableCode}>
         <Inner
           restaurant={restaurant}

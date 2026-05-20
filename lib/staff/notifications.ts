@@ -7,6 +7,10 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
+import {
+  loadOptionEnOverlay,
+  parseSnapshotSelections,
+} from "@/lib/staff/option-en-overlay";
 import type { Database } from "@/lib/database.types";
 
 type NotificationType = Database["public"]["Enums"]["notification_type"];
@@ -20,7 +24,15 @@ export type OrderLineSelection = {
 
 export type StaffOrderLine = {
   id: string;
+  // Canonical (Romanian) name snapshot. Server-rendered values that
+  // pre-date the EN toggle still need a string here; clients that
+  // honour the locale should read `nameEn` first and fall back.
   name: string;
+  // Optional English translation pulled live from `items.name_en`
+  // when the chelner has the EN toggle on. Null when the item has
+  // no translation yet OR the chelner is viewing in RO (cheaper
+  // than always loading and then filtering client-side).
+  nameEn: string | null;
   quantity: number;
   station: Station;
   selections: OrderLineSelection[];
@@ -63,9 +75,16 @@ export type StaffTable = {
 
 export async function listActiveNotifications(
   restaurantId: string,
-  currentUserId: string
+  currentUserId: string,
+  // When 'en-*' the helper looks up English item names and stitches
+  // them onto each `StaffOrderLine.nameEn`. The RO `name` snapshot is
+  // always populated so renderers that haven't been EN-aware-ified yet
+  // keep working.
+  locale?: string
 ): Promise<StaffNotification[]> {
   const supabase = createClient();
+  const useEn =
+    typeof locale === "string" && locale.toLowerCase().startsWith("en");
 
   const { data: notifs, error: notifErr } = await supabase
     .from("notifications")
@@ -142,18 +161,74 @@ export async function listActiveNotifications(
     const { data: items } = await supabase
       .from("order_items")
       .select(
-        "id, order_id, name_snapshot, quantity, station, options_snapshot, line_total_bani, created_at"
+        "id, order_id, item_id, name_snapshot, quantity, station, options_snapshot, line_total_bani, created_at"
       )
       .in("order_id", orderIds)
       .order("created_at", { ascending: true });
+
+    // EN overlay for item names — one extra select against `items`
+    // for the distinct item ids touched by this set of orders. Items
+    // that were deleted (item_id null) or have no translation fall
+    // through cleanly to the RO snapshot.
+    const nameEnByItem = new Map<string, string>();
+    let optionOverlay: Awaited<ReturnType<typeof loadOptionEnOverlay>> = {
+      groupNameById: new Map(),
+      choiceLabelById: new Map(),
+    };
+    if (useEn && items && items.length > 0) {
+      const itemIds = Array.from(
+        new Set(
+          items
+            .map((it) => it.item_id)
+            .filter((id): id is string => !!id)
+        )
+      );
+      if (itemIds.length > 0) {
+        const { data: enRows } = await supabase
+          .from("items")
+          .select("id, name_en")
+          .in("id", itemIds);
+        for (const row of enRows ?? []) {
+          const trimmed = row.name_en?.trim();
+          if (trimmed) nameEnByItem.set(row.id, trimmed);
+        }
+      }
+      // Option group / choice EN labels for the same batch.
+      const gids: string[] = [];
+      const cids: string[] = [];
+      for (const row of items) {
+        for (const sel of parseSnapshotSelections(row.options_snapshot)) {
+          if (sel.group_id) gids.push(sel.group_id);
+          if (sel.choice_id) cids.push(sel.choice_id);
+        }
+      }
+      optionOverlay = await loadOptionEnOverlay(gids, cids);
+    }
+
     for (const row of items ?? []) {
       const list = linesByOrder.get(row.order_id) ?? [];
+      const enName = row.item_id ? nameEnByItem.get(row.item_id) ?? null : null;
+      const selections = useEn
+        ? parseSnapshotSelections(row.options_snapshot).map((s) => {
+            const enGroup = s.group_id
+              ? optionOverlay.groupNameById.get(s.group_id)
+              : undefined;
+            const enChoice = s.choice_id
+              ? optionOverlay.choiceLabelById.get(s.choice_id)
+              : undefined;
+            return {
+              groupName: enGroup || s.group_name || "",
+              choiceLabel: enChoice || s.choice_label || "",
+            };
+          })
+        : parseSelections(row.options_snapshot);
       list.push({
         id: row.id,
         name: row.name_snapshot,
+        nameEn: useEn ? enName : null,
         quantity: row.quantity,
         station: row.station,
-        selections: parseSelections(row.options_snapshot),
+        selections,
         lineTotalBani: row.line_total_bani,
       });
       linesByOrder.set(row.order_id, list);

@@ -7,6 +7,10 @@
 import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
+import {
+  loadOptionEnOverlay,
+  parseSnapshotSelections,
+} from "@/lib/staff/option-en-overlay";
 
 export type SessionBillLine = {
   id: string;
@@ -59,9 +63,17 @@ const COUNTED_STATUSES = [
 
 export async function loadSessionBill(
   restaurantId: string,
-  tableId: string
+  tableId: string,
+  // Optional diner locale. When this is an English-family tag (e.g.
+  // 'en-US'), line-item names get overlaid with `items.name_en` from
+  // the current menu, so the "My bill" sheet matches the rest of the
+  // EN page. The DB still stores RO in `name_snapshot` — kitchen
+  // tickets and the requestCheck push to the waiter both keep RO.
+  locale?: string
 ): Promise<SessionBill | null> {
   const admin = createAdminClient();
+  const useEn =
+    typeof locale === "string" && locale.toLowerCase().startsWith("en");
 
   const { data: session } = await admin
     .from("table_sessions")
@@ -99,9 +111,51 @@ export async function loadSessionBill(
   const orderIds = orders.map((o) => o.id);
   const { data: items } = await admin
     .from("order_items")
-    .select("id, order_id, name_snapshot, unit_price_bani_snapshot, quantity, line_total_bani, options_snapshot, status")
+    .select("id, order_id, item_id, name_snapshot, unit_price_bani_snapshot, quantity, line_total_bani, options_snapshot, status")
     .in("order_id", orderIds)
     .order("created_at", { ascending: true });
+
+  // EN overlay: one extra SELECT against `items` for the (small) set
+  // of item_ids touched by this session. Misses (item deleted /
+  // never had EN typed) fall back to the canonical RO snapshot.
+  const nameEnByItem = new Map<string, string>();
+  let optionOverlay: Awaited<ReturnType<typeof loadOptionEnOverlay>> = {
+    groupNameById: new Map(),
+    choiceLabelById: new Map(),
+  };
+  if (useEn && items && items.length > 0) {
+    const itemIds = Array.from(
+      new Set(
+        items
+          .map((it) => it.item_id)
+          .filter((id): id is string => !!id)
+      )
+    );
+    if (itemIds.length > 0) {
+      const { data: enRows } = await admin
+        .from("items")
+        .select("id, name_en")
+        .in("id", itemIds);
+      for (const row of enRows ?? []) {
+        const trimmed = row.name_en?.trim();
+        if (trimmed) nameEnByItem.set(row.id, trimmed);
+      }
+    }
+    // Option-label EN overlay — needs the same lookup as the prep
+    // board so the diner's "My bill" sheet and the chelner's bill
+    // panel match. The helper reuses a server client; `admin`'s
+    // service-role escalation only matters for the items SELECT in
+    // this function.
+    const gids: string[] = [];
+    const cids: string[] = [];
+    for (const it of items) {
+      for (const sel of parseSnapshotSelections(it.options_snapshot)) {
+        if (sel.group_id) gids.push(sel.group_id);
+        if (sel.choice_id) cids.push(sel.choice_id);
+      }
+    }
+    optionOverlay = await loadOptionEnOverlay(gids, cids);
+  }
 
   const itemsByOrder = new Map<string, SessionBillLine[]>();
   let itemCount = 0;
@@ -117,16 +171,22 @@ export async function loadSessionBill(
       readyItemCount += it.quantity;
       unservedItemCount += it.quantity;
     }
-    const sel = Array.isArray(it.options_snapshot)
-      ? (it.options_snapshot as Array<{ choice_label?: string; price_delta_bani?: number }>).map((s) => ({
-          label: s.choice_label ?? "",
-          priceDeltaBani: s.price_delta_bani ?? 0,
-        }))
-      : [];
+    const sel = parseSnapshotSelections(it.options_snapshot).map((s) => {
+      const enChoice =
+        useEn && s.choice_id
+          ? optionOverlay.choiceLabelById.get(s.choice_id)
+          : undefined;
+      return {
+        label: enChoice || s.choice_label || "",
+        priceDeltaBani:
+          (s as unknown as { price_delta_bani?: number }).price_delta_bani ?? 0,
+      };
+    });
     const list = itemsByOrder.get(it.order_id) ?? [];
+    const enName = it.item_id ? nameEnByItem.get(it.item_id) : undefined;
     list.push({
       id: it.id,
-      name: it.name_snapshot,
+      name: enName ?? it.name_snapshot,
       quantity: it.quantity,
       unitPriceBani: it.unit_price_bani_snapshot,
       lineTotalBani: it.line_total_bani,
@@ -174,7 +234,8 @@ export async function loadSessionBill(
 // auth model (anon-callable via admin client) and a single argument shape.
 export async function loadSessionBillBySlug(
   slug: string,
-  tableCode: string
+  tableCode: string,
+  locale?: string
 ): Promise<SessionBill | null> {
   const admin = createAdminClient();
   const { data: rest } = await admin
@@ -190,5 +251,5 @@ export async function loadSessionBillBySlug(
     .eq("code", tableCode)
     .maybeSingle();
   if (!tbl?.id) return null;
-  return loadSessionBill(rest.id, tbl.id);
+  return loadSessionBill(rest.id, tbl.id, locale);
 }

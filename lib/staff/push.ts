@@ -36,7 +36,29 @@ export type PushPayload = {
   data?: Record<string, unknown>;
 };
 
-type Sub = { id: string; endpoint: string; p256dh: string; auth: string };
+// Callers that want per-locale copy supply a factory keyed on the
+// recipient's stored locale (read from `push_subscriptions.locale`).
+// `null` is treated as legacy RO so subscriptions that pre-date the
+// 0036 migration keep receiving Romanian. Static payloads (no
+// translation needed) still work — pass a plain object.
+export type PushPayloadInput =
+  | PushPayload
+  | ((locale: string | null) => PushPayload);
+
+function resolvePayload(
+  input: PushPayloadInput,
+  locale: string | null
+): PushPayload {
+  return typeof input === "function" ? input(locale) : input;
+}
+
+type Sub = {
+  id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  locale: string | null;
+};
 
 let configured = false;
 function configure(): boolean {
@@ -66,13 +88,25 @@ function configure(): boolean {
 // path verbatim — only the subscription-fetch step differs.
 async function sendToSubs(
   subs: Sub[],
-  payload: PushPayload
+  payload: PushPayloadInput
 ): Promise<{ sent: number; pruned: number }> {
   if (subs.length === 0) return { sent: 0, pruned: 0 };
   const admin = createAdminClient();
-  const body = JSON.stringify(payload);
   let sent = 0;
   const gone: string[] = [];
+
+  // Cache resolved/serialized bodies per locale so we don't re-stringify
+  // the same payload for ten devices on the same chelner's account.
+  const bodyByLocale = new Map<string, string>();
+  const bodyFor = (locale: string | null): string => {
+    const key = locale ?? "__null__";
+    const cached = bodyByLocale.get(key);
+    if (cached) return cached;
+    const resolved = resolvePayload(payload, locale);
+    const json = JSON.stringify(resolved);
+    bodyByLocale.set(key, json);
+    return json;
+  };
 
   await Promise.all(
     subs.map(async (s) => {
@@ -82,7 +116,7 @@ async function sendToSubs(
             endpoint: s.endpoint,
             keys: { p256dh: s.p256dh, auth: s.auth },
           },
-          body,
+          bodyFor(s.locale),
           { TTL: 60 }
         );
         sent++;
@@ -111,14 +145,56 @@ async function sendToSubs(
   return { sent, pruned: gone.length };
 }
 
+// Tolerant locale enrichment.
+//
+// The `locale` column lands in migration 0036. Until that migration
+// is applied to the remote project, selecting `locale` straight away
+// returns a Postgres "column does not exist" error (42703) and the
+// whole push send aborts — silently breaking the floor notifications.
+// We avoid that by ALWAYS loading the bare push columns first, then
+// attempting a second, tolerant SELECT to layer locale on top. A
+// failure on the second query just means every recipient is treated
+// as RO, which is the same behaviour the app had before any of the
+// i18n work — push still fires, just in Romanian.
+type BareSub = Omit<Sub, "locale">;
+
+async function enrichWithLocale(
+  admin: ReturnType<typeof createAdminClient>,
+  bare: BareSub[]
+): Promise<Sub[]> {
+  if (bare.length === 0) return [];
+  const { data, error } = await admin
+    .from("push_subscriptions")
+    .select("id, locale")
+    .in(
+      "id",
+      bare.map((s) => s.id)
+    );
+  if (error) {
+    if (process.env.NODE_ENV !== "production") {
+      // eslint-disable-next-line no-console
+      console.warn(
+        "[push] locale enrichment skipped (apply migration 0036 to enable EN copy):",
+        error.message
+      );
+    }
+    return bare.map((s) => ({ ...s, locale: null }));
+  }
+  const byId = new Map<string, string | null>();
+  for (const row of (data ?? []) as Array<{ id: string; locale: string | null }>) {
+    byId.set(row.id, row.locale ?? null);
+  }
+  return bare.map((s) => ({ ...s, locale: byId.get(s.id) ?? null }));
+}
+
 export async function sendPushToRestaurant(
   restaurantId: string,
-  payload: PushPayload
+  payload: PushPayloadInput
 ): Promise<{ sent: number; pruned: number }> {
   if (!configure()) return { sent: 0, pruned: 0 };
 
   const admin = createAdminClient();
-  const { data: subs, error } = await admin
+  const { data: bare, error } = await admin
     .from("push_subscriptions")
     .select("id, endpoint, p256dh, auth")
     .eq("restaurant_id", restaurantId);
@@ -127,17 +203,18 @@ export async function sendPushToRestaurant(
     console.error("[push] failed to load subscriptions", error);
     return { sent: 0, pruned: 0 };
   }
-  return sendToSubs(subs ?? [], payload);
+  const subs = await enrichWithLocale(admin, (bare ?? []) as BareSub[]);
+  return sendToSubs(subs, payload);
 }
 
 export async function sendPushToUser(
   userId: string,
-  payload: PushPayload
+  payload: PushPayloadInput
 ): Promise<{ sent: number; pruned: number }> {
   if (!configure()) return { sent: 0, pruned: 0 };
 
   const admin = createAdminClient();
-  const { data: subs, error } = await admin
+  const { data: bare, error } = await admin
     .from("push_subscriptions")
     .select("id, endpoint, p256dh, auth")
     .eq("user_id", userId);
@@ -146,7 +223,8 @@ export async function sendPushToUser(
     console.error("[push] failed to load user subscriptions", error);
     return { sent: 0, pruned: 0 };
   }
-  return sendToSubs(subs ?? [], payload);
+  const subs = await enrichWithLocale(admin, (bare ?? []) as BareSub[]);
+  return sendToSubs(subs, payload);
 }
 
 // Decision-helper: route push by session ownership.
@@ -157,17 +235,19 @@ export async function sendPushToUser(
 //     "cere nota", station-ready alerts on a claimed session must not
 //     ping every other chelner — they can't act on it and the floor
 //     reported the noise as a bug.
-//   * Session exists but unclaimed → fan out so the first chelner to
-//     see the alert can Preiau. This is the only path that broadcasts
-//     once the session ownership feature shipped (migration 0026).
+//   * Session exists but unclaimed → no push. The chelner only gets
+//     pinged AFTER he's preluat the masă; before that, discovery
+//     happens through the live floor view (every chelner on shift
+//     watches it on a tablet). Fan-out to every device produced too
+//     many false pings for tables they couldn't act on.
 //
 // Safety: if the session row vanished (rare race vs sweeper), treat
-// it as unclaimed and fan out — a missed-but-visible alert beats a
-// silently-dropped one.
+// it as unclaimed and stay silent — the in-app floor view still
+// shows the alert; a phantom push to every device would be worse.
 export async function sendPushForSession(
   restaurantId: string,
   sessionId: string | null,
-  payload: PushPayload
+  payload: PushPayloadInput
 ): Promise<{ sent: number; pruned: number }> {
   if (!sessionId) return sendPushToRestaurant(restaurantId, payload);
   if (!configure()) return { sent: 0, pruned: 0 };
@@ -180,11 +260,11 @@ export async function sendPushForSession(
     .maybeSingle();
   if (error) {
     // eslint-disable-next-line no-console
-    console.warn("[push] session lookup failed, falling back to fan-out", error);
-    return sendPushToRestaurant(restaurantId, payload);
+    console.warn("[push] session lookup failed, suppressing push", error);
+    return { sent: 0, pruned: 0 };
   }
   if (sess?.claimed_by) {
     return sendPushToUser(sess.claimed_by, payload);
   }
-  return sendPushToRestaurant(restaurantId, payload);
+  return { sent: 0, pruned: 0 };
 }

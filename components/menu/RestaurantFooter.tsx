@@ -1,8 +1,12 @@
+"use client";
+
 // Editorial footer for the diner menu. Subtle cream background to echo the
 // hero — bookends the page so the menu feels deliberately designed, not just
 // a list with a date at the bottom.
 
 import { MapPin, Mail, Phone } from "lucide-react";
+
+import { useLocale } from "./LocaleProvider";
 
 type Props = {
   restaurantName: string;
@@ -19,6 +23,7 @@ export function RestaurantFooter({
   address,
   city,
 }: Props) {
+  const { t } = useLocale();
   const location = [address, city].filter(Boolean).join(", ");
 
   return (
@@ -29,7 +34,7 @@ export function RestaurantFooter({
       />
       <div className="max-w-text mx-auto px-6 py-12 text-center flex flex-col items-center gap-3">
         <div className="text-[11px] uppercase tracking-[0.32em] text-ink-muted/80">
-          Servit cu plăcere
+          {t("served_with_care")}
         </div>
         <div
           className="font-serif text-ink"

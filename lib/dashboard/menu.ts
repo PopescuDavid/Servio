@@ -16,6 +16,12 @@ export type MenuItemRow = {
   id: string;
   name: string;
   description: string;
+  // Owner-entered English translations. NULL = not translated yet;
+  // the diner-side loader falls back to RO. The dashboard form
+  // pre-fills these (empty when null) so the owner can type or clear.
+  nameEn: string | null;
+  descriptionEn: string | null;
+  tagEn: string | null;
   priceBani: number;
   costBani: number | null;
   isAvailable: boolean;
@@ -33,6 +39,10 @@ export type CategoryRow = {
   id: string;
   name: string;
   tagline: string;
+  // Same convention as MenuItemRow: nullable strings backing the
+  // dashboard EN fields. Diner-side falls back to RO when null.
+  nameEn: string | null;
+  taglineEn: string | null;
   position: number;
   items: MenuItemRow[];
 };
@@ -43,13 +53,13 @@ export async function listMenu(restaurantId: string): Promise<CategoryRow[]> {
   const [catsRes, itemsRes] = await Promise.all([
     supabase
       .from("categories")
-      .select("id, name, tagline, position")
+      .select("id, name, name_en, tagline, tagline_en, position")
       .eq("restaurant_id", restaurantId)
       .order("position", { ascending: true }),
     supabase
       .from("items")
       .select(
-        "id, name, description, price_bani, cost_bani, is_available, station, category_id, position, tag, weight_grams, volume_ml, allergens, image_url"
+        "id, name, name_en, description, description_en, price_bani, cost_bani, is_available, station, category_id, position, tag, tag_en, weight_grams, volume_ml, allergens, image_url"
       )
       .eq("restaurant_id", restaurantId)
       .order("position", { ascending: true }),
@@ -64,6 +74,9 @@ export async function listMenu(restaurantId: string): Promise<CategoryRow[]> {
       id: r.id,
       name: r.name,
       description: r.description ?? "",
+      nameEn: r.name_en,
+      descriptionEn: r.description_en,
+      tagEn: r.tag_en,
       priceBani: r.price_bani ?? 0,
       costBani: r.cost_bani,
       isAvailable: r.is_available ?? true,
@@ -85,6 +98,8 @@ export async function listMenu(restaurantId: string): Promise<CategoryRow[]> {
     id: c.id,
     name: c.name,
     tagline: c.tagline ?? "",
+    nameEn: c.name_en,
+    taglineEn: c.tagline_en,
     position: c.position ?? 0,
     items: byCategory.get(c.id) ?? [],
   }));
@@ -98,7 +113,7 @@ export async function getItemById(
   const { data, error } = await supabase
     .from("items")
     .select(
-      "id, name, description, price_bani, cost_bani, is_available, station, category_id, position, tag, weight_grams, volume_ml, allergens, image_url, restaurant_id"
+      "id, name, name_en, description, description_en, price_bani, cost_bani, is_available, station, category_id, position, tag, tag_en, weight_grams, volume_ml, allergens, image_url, restaurant_id"
     )
     .eq("restaurant_id", restaurantId)
     .eq("id", itemId)
@@ -111,6 +126,9 @@ export async function getItemById(
     id: data.id,
     name: data.name,
     description: data.description ?? "",
+    nameEn: data.name_en,
+    descriptionEn: data.description_en,
+    tagEn: data.tag_en,
     priceBani: data.price_bani ?? 0,
     costBani: data.cost_bani,
     isAvailable: data.is_available ?? true,

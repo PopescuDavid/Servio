@@ -28,6 +28,8 @@ import {
   loadSessionBillBySlug,
   type SessionBill,
 } from "@/lib/orders/session-bill";
+import { getStaffLocale } from "@/lib/staff/locale";
+import { staffTranslator } from "@/lib/staff/i18n";
 import type { Database } from "@/lib/database.types";
 
 const FLOOR_ROLES = new Set<Database["public"]["Enums"]["member_role"]>([
@@ -173,26 +175,35 @@ export async function requestCheck(formData: FormData) {
     return { ok: false as const, error: "Eroare. Încearcă din nou." };
   }
 
-  const tableLabel = tbl.label || `Masa ${tbl.code}`;
-  const subtitle =
-    `${(bill.totalBani / 100).toLocaleString("ro-RO", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })} lei · ${bill.orderCount} ${bill.orderCount === 1 ? "comandă" : "comenzi"}` +
-    (paymentMethod ? ` · ${paymentMethod === "card" ? "card" : "cash"}` : "");
-
+  // Per-locale title/body resolved per subscription so a chelner who
+  // set their floor view to EN gets the English alert, even though we
+  // don't know their language at the moment the diner taps the button.
   // Session-aware routing: by the time a diner taps "cere nota", the
   // session almost always has an owner (the chelner who took the first
   // order). Push only to them — every other chelner on the floor would
-  // otherwise get a buzz for a table they can't act on. If somehow
-  // unclaimed (cere-nota arrived before any order claim, e.g. clock
-  // skew), fall back to fan-out so the message isn't silently dropped.
-  void sendPushForSession(rest.id, bill.sessionId, {
-    title: `${tableLabel} cere nota`,
-    body: subtitle + (noteRaw ? ` · „${noteRaw}"` : ""),
-    url: "/dashboard/floor",
-    tag: `check-requested:${tbl.id}`,
-    data: { tableId: tbl.id, type: "check_requested" },
+  // otherwise get a buzz for a table they can't act on.
+  void sendPushForSession(rest.id, bill.sessionId, (recipientLocale) => {
+    const t = staffTranslator(recipientLocale ?? "ro-RO");
+    const totalLei = (bill.totalBani / 100).toLocaleString(
+      (recipientLocale ?? "ro-RO") === "en-US" ? "en-US" : "ro-RO",
+      { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+    );
+    const parts: string[] = [
+      t("push_items_total", { n: bill.itemCount, m: totalLei }),
+      t("push_order_count", { n: bill.orderCount }),
+    ];
+    if (paymentMethod) {
+      parts.push(paymentMethod === "card" ? t("payment_card") : t("payment_cash"));
+    }
+    let body = parts.join(" · ");
+    if (noteRaw) body += ` · „${noteRaw}"`;
+    return {
+      title: t("push_check_title", { m: tbl.code }),
+      body,
+      url: "/dashboard/floor",
+      tag: `check-requested:${tbl.id}`,
+      data: { tableId: tbl.id, type: "check_requested" },
+    };
   });
 
   return {
@@ -516,7 +527,11 @@ export async function abandonTable(formData: FormData) {
 // admin escalation is gated by the membership check; RLS would also block
 // cross-tenant access at the DB level (defense in depth).
 export async function getTableBillForStaff(
-  tableId: string
+  tableId: string,
+  // Caller (FloorLive) passes its current locale so the bill rendering
+  // matches the rest of the EN-toggled UI. Falls back to RO when
+  // omitted, which keeps the existing dashboard pages safe.
+  locale?: string
 ): Promise<{ ok: true; bill: SessionBill | null } | { ok: false; error: string }> {
   if (!tableId) return { ok: false, error: "ID masă lipsă." };
   const active = await requireFloorStaff();
@@ -551,7 +566,7 @@ export async function getTableBillForStaff(
     return { ok: false, error: "Masa e gestionată de alt chelner." };
   }
 
-  const bill = await loadSessionBill(active.restaurant_id, tableId);
+  const bill = await loadSessionBill(active.restaurant_id, tableId, locale);
   return { ok: true, bill };
 }
 
@@ -580,6 +595,9 @@ export async function savePushSubscription(formData: FormData) {
   // is scoped to `user_id = auth.uid()` (so a stale row from another user
   // would error). Re-binding the endpoint to the current user is the
   // correct behavior when a phone is shared between shifts.
+  // Always perform the original (legacy-shaped) upsert first so push
+  // never breaks because of the new column — same query that worked
+  // before the i18n work landed.
   const admin = createAdminClient();
   const { error } = await admin
     .from("push_subscriptions")
@@ -600,6 +618,95 @@ export async function savePushSubscription(formData: FormData) {
     // eslint-disable-next-line no-console
     console.error("[push] save subscription failed", error);
     return { ok: false as const, error: "Salvarea a eșuat." };
+  }
+
+  // Tolerant locale stamp: stamp the chelner's current floor-view
+  // language onto the subscription so the next push picks the right
+  // copy. Wrapped in try/catch + a tolerant Postgres error log because
+  // the `locale` column lands in migration 0036 — until that migration
+  // is applied to the remote project, this update silently no-ops and
+  // pushes fall back to Romanian (the legacy behaviour).
+  try {
+    const locale = getStaffLocale();
+    const { error: localeErr } = await admin
+      .from("push_subscriptions")
+      .update({ locale })
+      .eq("endpoint", endpoint);
+    if (localeErr && process.env.NODE_ENV !== "production") {
+      // eslint-disable-next-line no-console
+      console.warn(
+        "[push] locale stamp skipped (apply migration 0036 to enable EN copy):",
+        localeErr.message
+      );
+    }
+  } catch {
+    // Defensive — never let locale persistence block the subscribe path.
+  }
+
+  return { ok: true as const };
+}
+
+// Server-only helper used by the floor page render path. Keeps the
+// user's push subscription rows in sync with their currently active
+// `staff_locale` cookie WITHOUT requiring them to touch the toggle —
+// covers the "subscription pre-dates the locale column" case where
+// the row's locale is still NULL.
+//
+// Safe to call on every render: a single keyed UPDATE, and the
+// query degrades to a no-op when the column doesn't exist
+// (pre-migration-0036 deployments). Errors are swallowed so the
+// floor view never breaks because of this side-effect.
+export async function syncStaffPushLocaleForCurrentUser(
+  userId: string,
+  locale: string
+): Promise<void> {
+  try {
+    const admin = createAdminClient();
+    await admin
+      .from("push_subscriptions")
+      .update({ locale })
+      .eq("user_id", userId);
+  } catch {
+    // Never let locale persistence break a page render.
+  }
+}
+
+// Called by `StaffLanguageToggle` after the user flips RO ⇄ EN so the
+// next push lands in their current language. Fire-and-forget from the
+// client's perspective: any failure here just means the next push uses
+// the previously-stored locale (or RO if the migration hasn't been
+// applied yet), which is acceptable.
+export async function updateStaffPushLocale(formData: FormData) {
+  const supabase = createClient();
+  const userId = (await supabase.auth.getUser()).data.user?.id;
+  if (!userId) return { ok: false as const, error: "Neautentificat." };
+
+  const raw = String(formData.get("locale") ?? "").toLowerCase();
+  const locale = raw.startsWith("en") ? "en-US" : "ro-RO";
+
+  // Admin client because RLS scopes the table to `auth.uid()` and we
+  // want a deterministic update path that doesn't drift on the auth
+  // context. The `eq("user_id", userId)` guard keeps us strictly within
+  // the calling user's rows — same gate RLS would have applied.
+  const admin = createAdminClient();
+  const { error } = await admin
+    .from("push_subscriptions")
+    .update({ locale })
+    .eq("user_id", userId);
+
+  if (error) {
+    // Tolerant: pre-migration the `locale` column doesn't exist on the
+    // remote project and the UPDATE errors. Treat as a no-op so the
+    // toggle flip stays instant; pushes will keep arriving in RO until
+    // migration 0036 is applied, then EN starts working automatically.
+    if (process.env.NODE_ENV !== "production") {
+      // eslint-disable-next-line no-console
+      console.warn(
+        "[push] locale update skipped (apply migration 0036 to enable EN copy):",
+        error.message
+      );
+    }
+    return { ok: true as const };
   }
   return { ok: true as const };
 }

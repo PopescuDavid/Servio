@@ -104,6 +104,14 @@ function trimToLen(raw: FormDataEntryValue | null, max: number): string {
   return String(raw ?? "").trim().slice(0, max);
 }
 
+// EN translation fields are nullable. Empty / whitespace input
+// normalises to NULL so the diner loader's RO fallback path kicks in
+// instead of rendering a blank EN string as if it were intentional.
+function trimOrNull(raw: FormDataEntryValue | null, max: number): string | null {
+  const v = trimToLen(raw, max);
+  return v.length === 0 ? null : v;
+}
+
 // ---------- create ---------------------------------------------------------
 
 export async function createItem(formData: FormData) {
@@ -119,6 +127,9 @@ export async function createItem(formData: FormData) {
   const priceBani = parseBaniFromLei(formData.get("price_lei"));
   const costBani = parseOptionalBaniFromLei(formData.get("cost_lei"));
   const description = trimToLen(formData.get("description"), 2000);
+  const nameEn = trimOrNull(formData.get("name_en"), 120);
+  const descriptionEn = trimOrNull(formData.get("description_en"), 2000);
+  const tagEn = trimOrNull(formData.get("tag_en"), 40);
   const tagRaw = trimToLen(formData.get("tag"), 40);
   const station = parseStation(formData.get("station"));
   const isAvailable = formData.get("is_available") === "on";
@@ -146,9 +157,12 @@ export async function createItem(formData: FormData) {
     category_id: categoryId,
     name,
     description,
+    name_en: nameEn,
+    description_en: descriptionEn,
     price_bani: priceBani,
     cost_bani: costBani,
     tag: tagRaw || null,
+    tag_en: tagEn,
     station,
     is_available: isAvailable,
     weight_grams: weightGrams,
@@ -191,6 +205,9 @@ export async function updateItem(formData: FormData) {
   const priceBani = parseBaniFromLei(formData.get("price_lei"));
   const costBani = parseOptionalBaniFromLei(formData.get("cost_lei"));
   const description = trimToLen(formData.get("description"), 2000);
+  const nameEn = trimOrNull(formData.get("name_en"), 120);
+  const descriptionEn = trimOrNull(formData.get("description_en"), 2000);
+  const tagEn = trimOrNull(formData.get("tag_en"), 40);
   const tagRaw = trimToLen(formData.get("tag"), 40);
   const station = parseStation(formData.get("station"));
   const isAvailable = formData.get("is_available") === "on";
@@ -216,10 +233,13 @@ export async function updateItem(formData: FormData) {
     .update({
       name,
       description,
+      name_en: nameEn,
+      description_en: descriptionEn,
       price_bani: priceBani,
       cost_bani: costBani,
       category_id: categoryId,
       tag: tagRaw || null,
+      tag_en: tagEn,
       station,
       is_available: isAvailable,
       weight_grams: weightGrams,

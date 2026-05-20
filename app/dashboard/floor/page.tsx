@@ -2,11 +2,15 @@ import { redirect } from "next/navigation";
 
 import { FloorLive } from "@/components/staff/FloorLive";
 import { PushSetup } from "@/components/staff/PushSetup";
+import { StaffLanguageToggle } from "@/components/staff/StaffLanguageToggle";
 import { getActiveMembership, getCurrentUser } from "@/lib/auth/current";
 import {
   listActiveNotifications,
   listTablesWithPending,
 } from "@/lib/staff/notifications";
+import { getStaffLocale } from "@/lib/staff/locale";
+import { staffTranslator } from "@/lib/staff/i18n";
+import { syncStaffPushLocaleForCurrentUser } from "@/lib/staff/actions";
 import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +25,16 @@ export default async function FloorPage() {
   if (!active || !user) redirect("/dashboard/no-access");
   if (!FLOOR_ROLES.has(active.role)) redirect("/dashboard");
 
+  const locale = getStaffLocale();
+  const t = staffTranslator(locale);
+
+  // Re-stamp the chelner's push subscriptions on every floor render so
+  // the recipient locale stays in sync with the cookie. Catches the
+  // pre-migration-0036 case (subscription row's locale is still NULL)
+  // and any drift between devices that didn't see the toggle click.
+  // Fire-and-forget — the render must never block on this.
+  void syncStaffPushLocaleForCurrentUser(user.id, locale);
+
   const supabase = createClient();
   const { data: rest } = await supabase
     .from("restaurants")
@@ -30,7 +44,7 @@ export default async function FloorPage() {
   const hasBarStaff = rest?.has_bar_staff ?? true;
 
   const [notifications, tables] = await Promise.all([
-    listActiveNotifications(active.restaurant_id, user.id),
+    listActiveNotifications(active.restaurant_id, user.id, locale),
     listTablesWithPending(active.restaurant_id, user.id),
   ]);
 
@@ -39,14 +53,15 @@ export default async function FloorPage() {
       <div className="px-4 sm:px-6 pt-5 pb-3 border-b border-white/10 flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
           <p className="text-fine uppercase tracking-wider text-white/50">
-            Sala
+            {t("floor_eyebrow")}
           </p>
           <h2 className="text-tagline font-display font-semibold mt-0.5 truncate text-white">
             {active.restaurant.name}
           </h2>
         </div>
-        <div className="shrink-0">
-          <PushSetup />
+        <div className="shrink-0 flex items-center gap-2">
+          <StaffLanguageToggle locale={locale} ariaLabel={t("language_aria")} />
+          <PushSetup locale={locale} />
         </div>
       </div>
 
@@ -57,6 +72,7 @@ export default async function FloorPage() {
         hasBarStaff={hasBarStaff}
         currentUserId={user.id}
         currentUserRole={active.role}
+        locale={locale}
       />
     </div>
   );

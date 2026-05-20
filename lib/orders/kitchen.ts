@@ -19,6 +19,11 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
+import {
+  loadOptionEnOverlay,
+  parseSnapshotSelections,
+  type OptionEnOverlay,
+} from "@/lib/staff/option-en-overlay";
 import type { Database } from "@/lib/database.types";
 
 type Station = Database["public"]["Enums"]["station"];
@@ -26,7 +31,12 @@ type OrderItemStatus = Database["public"]["Enums"]["order_item_status"];
 
 export type KitchenTicketLine = {
   id: string;
+  // Canonical Romanian snapshot — the cook always has this even when
+  // there's no English translation typed.
   name: string;
+  // English overlay populated when the caller passed an `en-*` locale.
+  // Null otherwise (or when the item has no `name_en` set).
+  nameEn: string | null;
   quantity: number;
   station: Station;
   status: OrderItemStatus;
@@ -53,14 +63,20 @@ const ACTIVE_ITEM_STATUSES: OrderItemStatus[] = ["pending", "preparing"];
 export async function listKitchenTickets(
   restaurantId: string,
   // null = both kitchen and bar (used by owner/manager view).
-  station: Station | null
+  station: Station | null,
+  // Caller's staff locale. When `en-*` we layer `items.name_en` over
+  // each line's `name_snapshot`. Cook reads English; the RO snapshot
+  // is still preserved for audit + the fallback path.
+  locale?: string
 ): Promise<KitchenTicket[]> {
   const supabase = createClient();
+  const useEn =
+    typeof locale === "string" && locale.toLowerCase().startsWith("en");
 
   let itemsQuery = supabase
     .from("order_items")
     .select(
-      "id, order_id, name_snapshot, quantity, options_snapshot, station, status, created_at"
+      "id, order_id, item_id, name_snapshot, quantity, options_snapshot, station, status, created_at"
     )
     .eq("restaurant_id", restaurantId)
     .in("status", ACTIVE_ITEM_STATUSES)
@@ -124,23 +140,72 @@ export async function listKitchenTickets(
     : { data: [] as Array<{ id: string; code: string; label: string | null }> };
   const tableById = new Map((tables ?? []).map((t) => [t.id, t] as const));
 
+  // English overlay: single SELECT against `items` for the distinct
+  // item ids in this batch. Misses (deleted item / no EN typed) fall
+  // back to the canonical RO snapshot — never blank.
+  const nameEnByItem = new Map<string, string>();
+  let optionOverlay: OptionEnOverlay = {
+    groupNameById: new Map(),
+    choiceLabelById: new Map(),
+  };
+  if (useEn) {
+    const itemIds = Array.from(
+      new Set(
+        items
+          .filter((it) => orderById.has(it.order_id))
+          .map((it) => it.item_id)
+          .filter((id): id is string => !!id)
+      )
+    );
+    if (itemIds.length > 0) {
+      const { data: enRows } = await supabase
+        .from("items")
+        .select("id, name_en")
+        .in("id", itemIds);
+      for (const row of enRows ?? []) {
+        const trimmed = row.name_en?.trim();
+        if (trimmed) nameEnByItem.set(row.id, trimmed);
+      }
+    }
+
+    // Gather every (group_id, choice_id) pair we can pull from the
+    // snapshots so we can translate option labels too. Rows that
+    // pre-date the snapshot-with-IDs change return no IDs here and
+    // simply keep their RO labels.
+    const groupIds: string[] = [];
+    const choiceIds: string[] = [];
+    for (const it of items) {
+      if (!orderById.has(it.order_id)) continue;
+      for (const sel of parseSnapshotSelections(it.options_snapshot)) {
+        if (sel.group_id) groupIds.push(sel.group_id);
+        if (sel.choice_id) choiceIds.push(sel.choice_id);
+      }
+    }
+    optionOverlay = await loadOptionEnOverlay(groupIds, choiceIds);
+  }
+
   // Bucket lines back to their order, in arrival order.
   const linesByOrder = new Map<string, KitchenTicketLine[]>();
   for (const it of items) {
     if (!orderById.has(it.order_id)) continue;
-    const selections = Array.isArray(it.options_snapshot)
-      ? (it.options_snapshot as Array<{
-          group_name?: string;
-          choice_label?: string;
-        }>).map((s) => ({
-          groupName: s.group_name ?? "",
-          choiceLabel: s.choice_label ?? "",
-        }))
-      : [];
+    const selections = parseSnapshotSelections(it.options_snapshot).map((s) => {
+      const enGroup = s.group_id
+        ? optionOverlay.groupNameById.get(s.group_id)
+        : undefined;
+      const enChoice = s.choice_id
+        ? optionOverlay.choiceLabelById.get(s.choice_id)
+        : undefined;
+      return {
+        groupName: (useEn && enGroup) || s.group_name || "",
+        choiceLabel: (useEn && enChoice) || s.choice_label || "",
+      };
+    });
     const list = linesByOrder.get(it.order_id) ?? [];
+    const enName = it.item_id ? nameEnByItem.get(it.item_id) ?? null : null;
     list.push({
       id: it.id,
       name: it.name_snapshot,
+      nameEn: useEn ? enName : null,
       quantity: it.quantity,
       station: it.station,
       status: it.status,

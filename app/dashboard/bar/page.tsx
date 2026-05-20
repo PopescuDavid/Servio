@@ -1,8 +1,11 @@
 import { redirect } from "next/navigation";
 
 import { KitchenLive } from "@/components/staff/KitchenLive";
+import { StaffLanguageToggle } from "@/components/staff/StaffLanguageToggle";
 import { getActiveMembership } from "@/lib/auth/current";
 import { listKitchenTickets } from "@/lib/orders/kitchen";
+import { getStaffLocale } from "@/lib/staff/locale";
+import { staffTranslator } from "@/lib/staff/i18n";
 import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -22,14 +25,21 @@ export default async function BarDisplayPage() {
   const supabase = createClient();
   const { data: rest } = await supabase
     .from("restaurants")
-    .select("currency, locale, has_bar_staff")
+    .select("currency, has_bar_staff")
     .eq("id", active.restaurant_id)
     .maybeSingle();
   const currency = rest?.currency ?? "ron";
-  const locale = rest?.locale ?? "ro-RO";
   const hasBarStaff = rest?.has_bar_staff ?? true;
+  // Same staff cookie that drives the floor view — flipping RO/EN
+  // there carries over to the bar board with no extra UI.
+  const locale = getStaffLocale();
+  const t = staffTranslator(locale);
 
-  const tickets = await listKitchenTickets(active.restaurant_id, "bar");
+  const tickets = await listKitchenTickets(
+    active.restaurant_id,
+    "bar",
+    locale
+  );
 
   // When the restaurant runs without bar staff, the waiter handles drinks
   // from the floor view directly. Owner/manager can still browse this
@@ -41,11 +51,10 @@ export default async function BarDisplayPage() {
       {!hasBarStaff ? (
         <div className="rounded-lg border border-[#d99100] bg-[#fff7e3] p-4">
           <p className="text-body text-[#7a5400] font-medium">
-            Acest restaurant nu are barman dedicat.
+            {t("bar_no_staff_title")}
           </p>
           <p className="text-caption text-[#a06800] mt-1">
-            Băuturile sunt servite de ospătar — comenzile pentru bar apar
-            pe ecranul „Sala", iar ospătarul le închide direct de acolo.
+            {t("bar_no_staff_hint")}
           </p>
         </div>
       ) : null}
@@ -56,6 +65,13 @@ export default async function BarDisplayPage() {
         initialTickets={tickets}
         currency={currency}
         locale={locale}
+        languageToggle={
+          <StaffLanguageToggle
+            locale={locale}
+            ariaLabel={t("language_aria")}
+            tone="light"
+          />
+        }
       />
     </div>
   );

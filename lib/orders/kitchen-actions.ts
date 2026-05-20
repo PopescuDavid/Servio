@@ -24,6 +24,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { getActiveMembership } from "@/lib/auth/current";
 import { sendPushForSession } from "@/lib/staff/push";
+import { staffTranslator } from "@/lib/staff/i18n";
 import type { Database } from "@/lib/database.types";
 
 type Station = Database["public"]["Enums"]["station"];
@@ -271,34 +272,37 @@ export async function markOrderReadyAtStation(
   }
 
   // Per-station push so the waiter's phone pings with useful context.
-  const tableLabel = tbl?.label || `Masa ${tbl?.code ?? "?"}`;
-  const stationLabel = station === "bar" ? "bar" : "bucătărie";
-  const pushTitle = orderFullyReady
-    ? `${tableLabel} · comandă gata`
-    : `${tableLabel} · ${stationLabel} gata`;
-  const pushBody = orderFullyReady
-    ? `${itemCount} ${itemCount === 1 ? "articol" : "articole"} · de servit acum`
-    : station === "bar"
-      ? "Ridici băuturile; bucătăria încă pregătește restul"
-      : "Ridici mâncarea; barul încă pregătește restul";
   // Session-aware routing: by the time kitchen/bar marks ready, the
   // order's session is owned by the chelner who took it. Push ONLY to
   // them — other chelneri would otherwise get a buzz to grab food
   // they have no claim on. Fan-out fallback if somehow the session is
   // unclaimed (e.g. owner-direct order from /dashboard/kitchen path).
-  void sendPushForSession(active.restaurant_id, order.table_session_id, {
-    title: pushTitle,
-    body: pushBody,
-    url: "/dashboard/floor",
-    tag: orderFullyReady
-      ? `order-ready:${orderId}`
-      : `order-${station}-ready:${orderId}`,
-    data: {
-      tableId: tblSession.table_id,
-      orderId,
-      type: orderFullyReady ? "order_ready" : `order_${station}_ready`,
-    },
-  });
+  const tableCode = tbl?.code ?? "?";
+  void sendPushForSession(
+    active.restaurant_id,
+    order.table_session_id,
+    (recipientLocale) => {
+      const t = staffTranslator(recipientLocale ?? "ro-RO");
+      const stationLabel =
+        station === "bar" ? t("station_bar") : t("station_kitchen");
+      return {
+        title: t("push_station_ready_title", {
+          m: tableCode,
+          s: stationLabel,
+        }),
+        body: t("push_items_ready", { n: itemCount }),
+        url: "/dashboard/floor",
+        tag: orderFullyReady
+          ? `order-ready:${orderId}`
+          : `order-${station}-ready:${orderId}`,
+        data: {
+          tableId: tblSession.table_id,
+          orderId,
+          type: orderFullyReady ? "order_ready" : `order_${station}_ready`,
+        },
+      };
+    }
+  );
 
   revalidatePath("/dashboard/kitchen");
   revalidatePath("/dashboard/bar");

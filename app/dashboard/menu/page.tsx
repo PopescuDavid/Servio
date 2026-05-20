@@ -40,6 +40,8 @@ export default async function MenuListPage() {
     id: cat.id,
     name: cat.name,
     tagline: cat.tagline,
+    nameEn: cat.nameEn,
+    taglineEn: cat.taglineEn,
     itemCount: cat.items.length,
     content:
       cat.items.length === 0 ? (

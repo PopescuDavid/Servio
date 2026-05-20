@@ -47,20 +47,48 @@ export type NavItem = {
   icon: NavIconKey;
 };
 
+// Translated chrome strings. Resolved server-side in DashboardTopBar
+// from the `staff_locale` cookie so this client component stays locale-
+// agnostic and we don't pull the translator into the bundle.
+export type NavLabels = {
+  signedInAs: string;
+  signOut: string;
+  restaurant: string;
+  role: string;
+  activeRestaurant: string;
+  accountMenu: string;
+  openMenu: string;
+  closeMenu: string;
+  mainNav: string;
+  roleOwner: string;
+  roleManager: string;
+  roleWaiter: string;
+  roleKitchen: string;
+  roleBar: string;
+};
+
 type Props = {
   user: { email: string } | null;
   memberships: Membership[];
   active: Membership | null;
   navItems: NavItem[];
+  labels: NavLabels;
+  // RO baselines used on station boards (/dashboard/bar, /dashboard/
+  // kitchen) which don't expose the RO/EN toggle. A waiter who flipped
+  // EN on /floor shouldn't drag the chrome language onto stations
+  // staffed by RO-only kitchen / bar crews.
+  navItemsRo: NavItem[];
+  labelsRo: NavLabels;
 };
 
-const ROLE_LABEL: Record<string, string> = {
-  owner: "Proprietar",
-  manager: "Manager",
-  waiter: "Ospătar",
-  kitchen: "Bucătărie",
-  bar: "Bar",
-};
+// Pages where the navbar stays RO regardless of staff_locale.
+const RO_PINNED_PREFIXES = ["/dashboard/bar", "/dashboard/kitchen"];
+
+function isRoPinnedPath(pathname: string): boolean {
+  return RO_PINNED_PREFIXES.some(
+    (p) => pathname === p || pathname.startsWith(p + "/")
+  );
+}
 
 const NAV_ICONS: Record<NavIconKey, LucideIcon> = {
   dashboard: LayoutDashboard,
@@ -80,9 +108,22 @@ export function DashboardNav({
   user,
   memberships,
   active,
-  navItems,
+  navItems: navItemsT,
+  labels: labelsT,
+  navItemsRo,
+  labelsRo,
 }: Props) {
   const pathname = usePathname();
+  const pinRo = isRoPinnedPath(pathname);
+  const labels = pinRo ? labelsRo : labelsT;
+  const navItems = pinRo ? navItemsRo : navItemsT;
+  const roleLabelMap: Record<string, string> = {
+    owner: labels.roleOwner,
+    manager: labels.roleManager,
+    waiter: labels.roleWaiter,
+    kitchen: labels.roleKitchen,
+    bar: labels.roleBar,
+  };
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
@@ -148,7 +189,7 @@ export function DashboardNav({
     setLogoBroken(false);
   }, [restaurantLogoUrl]);
   const showLogo = !!restaurantLogoUrl && !logoBroken;
-  const roleLabel = active ? ROLE_LABEL[active.role] ?? active.role : null;
+  const roleLabel = active ? roleLabelMap[active.role] ?? active.role : null;
 
   return (
     <>
@@ -159,7 +200,7 @@ export function DashboardNav({
             type="button"
             onClick={() => setMobileOpen(true)}
             className="md:hidden -ml-1 p-2.5 rounded-md text-white/90 hover:bg-white/10 active:scale-[0.96] transition"
-            aria-label="Deschide meniul"
+            aria-label={labels.openMenu}
             aria-expanded={mobileOpen}
           >
             <Menu size={24} strokeWidth={2} />
@@ -214,7 +255,7 @@ export function DashboardNav({
 
           {/* Desktop nav */}
           <nav
-            aria-label="Navigare principală"
+            aria-label={labels.mainNav}
             className="hidden md:flex items-center gap-1 ml-4 lg:ml-6"
           >
             {navItems.map((item) => {
@@ -256,7 +297,7 @@ export function DashboardNav({
                 defaultValue={active.restaurant_id}
                 onChange={(e) => e.currentTarget.form?.requestSubmit()}
                 className="h-9 rounded-md bg-white/10 text-white text-caption px-3 pr-8 border border-white/15 hover:bg-white/15 focus:outline-none focus:ring-2 focus:ring-action-on-dark/60 max-w-[200px]"
-                aria-label="Restaurant activ"
+                aria-label={labels.activeRestaurant}
               >
                 {memberships.map((m) => (
                   <option
@@ -280,7 +321,7 @@ export function DashboardNav({
                 className="flex items-center gap-2 h-11 pl-1 pr-2 rounded-pill hover:bg-white/10 active:scale-[0.97] transition"
                 aria-haspopup="menu"
                 aria-expanded={userMenuOpen}
-                aria-label="Meniu cont"
+                aria-label={labels.accountMenu}
               >
                 <span className="size-9 rounded-full bg-action-on-dark text-white flex items-center justify-center text-caption font-semibold ring-2 ring-action-on-dark/30">
                   {userInitial}
@@ -301,7 +342,7 @@ export function DashboardNav({
                 >
                   <div className="px-4 py-3 border-b border-white/10">
                     <p className="text-fine uppercase tracking-wider text-white/45">
-                      Conectat ca
+                      {labels.signedInAs}
                     </p>
                     <p className="text-caption font-medium truncate mt-0.5">
                       {user.email}
@@ -317,7 +358,7 @@ export function DashboardNav({
                   {memberships.length > 1 && active ? (
                     <div className="px-4 py-3 border-b border-white/10 lg:hidden">
                       <p className="text-fine uppercase tracking-wider text-white/45 mb-1.5">
-                        Restaurant
+                        {labels.restaurant}
                       </p>
                       <form action={switchRestaurant}>
                         <select
@@ -327,7 +368,7 @@ export function DashboardNav({
                             e.currentTarget.form?.requestSubmit()
                           }
                           className="w-full h-9 rounded-md bg-white/10 text-white text-caption px-2 border border-white/15"
-                          aria-label="Restaurant activ"
+                          aria-label={labels.activeRestaurant}
                         >
                           {memberships.map((m) => (
                             <option
@@ -350,7 +391,7 @@ export function DashboardNav({
                       className="w-full px-4 py-3 flex items-center gap-2.5 text-caption text-white/85 hover:bg-white/10 text-left transition-colors"
                     >
                       <LogOut size={15} strokeWidth={1.75} />
-                      Ieși din cont
+                      {labels.signOut}
                     </button>
                   </form>
                 </div>
@@ -404,7 +445,7 @@ export function DashboardNav({
                 type="button"
                 onClick={() => setMobileOpen(false)}
                 className="-mr-2 p-2.5 rounded-md text-white/90 hover:bg-white/10 active:scale-[0.96] transition"
-                aria-label="Închide meniul"
+                aria-label={labels.closeMenu}
               >
                 <X size={24} strokeWidth={2} />
               </button>
@@ -413,7 +454,7 @@ export function DashboardNav({
             {roleLabel ? (
               <div className="px-4 py-3 border-b border-white/10 shrink-0">
                 <p className="text-fine uppercase tracking-wider text-white/45">
-                  Rol
+                  {labels.role}
                 </p>
                 <span className="inline-flex items-center mt-1 text-caption font-medium px-2.5 py-1 rounded-sm bg-action-on-dark/15 text-action-on-dark uppercase tracking-wider">
                   {roleLabel}
@@ -422,7 +463,7 @@ export function DashboardNav({
             ) : null}
 
             <nav
-              aria-label="Navigare principală"
+              aria-label={labels.mainNav}
               className="flex flex-col py-2 flex-1 overflow-y-auto"
             >
               {navItems.map((item) => {
@@ -454,7 +495,7 @@ export function DashboardNav({
             {memberships.length > 1 && active ? (
               <div className="border-t border-white/10 px-4 py-3 shrink-0">
                 <p className="text-fine uppercase tracking-wider text-white/45 mb-1.5">
-                  Restaurant
+                  {labels.restaurant}
                 </p>
                 <form action={switchRestaurant}>
                   <select
@@ -462,7 +503,7 @@ export function DashboardNav({
                     defaultValue={active.restaurant_id}
                     onChange={(e) => e.currentTarget.form?.requestSubmit()}
                     className="w-full h-10 rounded-md bg-white/10 text-white text-caption px-3 border border-white/15"
-                    aria-label="Restaurant activ"
+                    aria-label={labels.activeRestaurant}
                   >
                     {memberships.map((m) => (
                       <option
@@ -485,7 +526,7 @@ export function DashboardNav({
                 </span>
                 <div className="flex-1 min-w-0">
                   <p className="text-fine uppercase tracking-wider text-white/45">
-                    Conectat ca
+                    {labels.signedInAs}
                   </p>
                   <p className="text-caption text-white/90 truncate">
                     {user.email}
@@ -495,7 +536,7 @@ export function DashboardNav({
                   <button
                     type="submit"
                     className="p-2 rounded-md text-white/85 hover:bg-white/10 active:scale-[0.96] transition"
-                    aria-label="Ieși din cont"
+                    aria-label={labels.signOut}
                   >
                     <LogOut size={18} strokeWidth={1.75} />
                   </button>

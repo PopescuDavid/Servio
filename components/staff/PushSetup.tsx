@@ -12,13 +12,14 @@
 //
 // VAPID public key comes from NEXT_PUBLIC_VAPID_PUBLIC_KEY at build time.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { BellOff, BellRing, BellPlus, ShieldAlert } from "lucide-react";
 
 import {
   removePushSubscription,
   savePushSubscription,
 } from "@/lib/staff/actions";
+import { staffTranslator } from "@/lib/staff/i18n";
 
 type State =
   | { kind: "loading" }
@@ -37,7 +38,8 @@ function urlBase64ToUint8Array(base64: string): Uint8Array {
   return out;
 }
 
-export function PushSetup() {
+export function PushSetup({ locale }: { locale: string }) {
+  const t = useMemo(() => staffTranslator(locale), [locale]);
   const [state, setState] = useState<State>({ kind: "loading" });
 
   // Probe initial state.
@@ -79,9 +81,7 @@ export function PushSetup() {
     const vapidPub = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
     if (!vapidPub) {
       // eslint-disable-next-line no-alert
-      alert(
-        "Notificările push nu sunt configurate pe server. Contactați administratorul."
-      );
+      alert(t("push_not_configured"));
       return;
     }
     setState({ kind: "busy" });
@@ -133,7 +133,7 @@ export function PushSetup() {
     } catch {
       setState({ kind: "ready" });
     }
-  }, []);
+  }, [t]);
 
   const disable = useCallback(async () => {
     setState({ kind: "busy" });
@@ -154,7 +154,7 @@ export function PushSetup() {
 
   if (state.kind === "loading") {
     return (
-      <span className="text-fine text-white/40">verifică notificările…</span>
+      <span className="text-fine text-white/40">{t("push_checking")}</span>
     );
   }
 
@@ -162,10 +162,10 @@ export function PushSetup() {
     return (
       <span
         className="inline-flex items-center gap-1.5 text-fine text-white/50"
-        title="Acest browser nu suportă notificări push."
+        title={t("push_unsupported_title")}
       >
         <BellOff size={14} strokeWidth={1.75} />
-        push indisponibil
+        {t("push_unsupported")}
       </span>
     );
   }
@@ -174,10 +174,10 @@ export function PushSetup() {
     return (
       <span
         className="inline-flex items-center gap-1.5 text-fine text-[#ff8a72]"
-        title="Permisiunea pentru notificări este blocată în browser."
+        title={t("push_blocked_title")}
       >
         <ShieldAlert size={14} strokeWidth={1.75} />
-        notificări blocate
+        {t("push_blocked")}
       </span>
     );
   }
@@ -188,10 +188,10 @@ export function PushSetup() {
         type="button"
         onClick={disable}
         className="inline-flex items-center gap-1.5 h-9 px-3 rounded-pill bg-action/20 text-action-on-dark text-fine hover:bg-action/30"
-        title="Dezactivează notificările pe acest dispozitiv"
+        title={t("push_active_title")}
       >
         <BellRing size={14} strokeWidth={1.75} />
-        Notificări active
+        {t("push_active")}
       </button>
     );
   }
@@ -200,7 +200,7 @@ export function PushSetup() {
     return (
       <span className="inline-flex items-center gap-1.5 h-9 px-3 text-fine text-white/60">
         <BellPlus size={14} strokeWidth={1.75} />
-        se configurează…
+        {t("push_configuring")}
       </span>
     );
   }
@@ -212,7 +212,7 @@ export function PushSetup() {
       className="inline-flex items-center gap-1.5 h-9 px-3 rounded-pill bg-white text-ink text-fine font-medium hover:bg-white/90"
     >
       <BellPlus size={14} strokeWidth={1.75} />
-      Activează push
+      {t("push_enable")}
     </button>
   );
 }

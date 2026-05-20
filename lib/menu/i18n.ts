@@ -56,6 +56,41 @@ const STRINGS = {
     popular: "Popular",
     no_results_hint: "Încearcă un alt termen sau resetează filtrele.",
     order_placed: "Comanda plasată",
+    allergen_gluten: "Gluten",
+    allergen_dairy: "Lactate",
+    allergen_eggs: "Ouă",
+    allergen_nuts: "Fructe oleaginoase",
+    allergen_peanuts: "Arahide",
+    allergen_soy: "Soia",
+    allergen_fish: "Pește",
+    allergen_shellfish: "Crustacee",
+    allergen_sesame: "Susan",
+    allergen_mustard: "Muștar",
+    allergen_celery: "Țelină",
+    allergen_sulphites: "Sulfiți",
+    allergen_lupin: "Lupin",
+    allergen_molluscs: "Moluște",
+    // RequestCheckButton (sticky-header "Cere nota" sheet)
+    request_check_button: "Cere nota",
+    my_check: "Nota mea",
+    no_orders_yet: "Nu ai plasat nicio comandă încă.",
+    no_orders_yet_hint: "Adaugă produse în coș și apasă „Plasează comanda”.",
+    order_number: "Comanda",
+    subtotal_excl_vat: "Subtotal (fără TVA)",
+    service: "Service",
+    paying_with: "Plătești cu",
+    pay_with_card: "Card",
+    pay_with_cash: "Cash",
+    note_optional: "Mențiune (opțional)",
+    note_placeholder: "ex. „Două facturi separate”",
+    sending: "Se trimite…",
+    sent_check: "Trimis ✓",
+    place_order_first: "Plasează o comandă mai întâi",
+    weak_connection: "Conexiune slabă. Reîncearcă.",
+    order_one: "%n comandă",
+    order_other: "%n comenzi",
+    // Footer
+    served_with_care: "Servit cu plăcere",
   },
   "en-US": {
     order_now: "Order now",
@@ -109,6 +144,41 @@ const STRINGS = {
     popular: "Popular",
     no_results_hint: "Try a different term or clear the filters.",
     order_placed: "Order placed",
+    allergen_gluten: "Gluten",
+    allergen_dairy: "Dairy",
+    allergen_eggs: "Eggs",
+    allergen_nuts: "Tree nuts",
+    allergen_peanuts: "Peanuts",
+    allergen_soy: "Soy",
+    allergen_fish: "Fish",
+    allergen_shellfish: "Shellfish",
+    allergen_sesame: "Sesame",
+    allergen_mustard: "Mustard",
+    allergen_celery: "Celery",
+    allergen_sulphites: "Sulphites",
+    allergen_lupin: "Lupin",
+    allergen_molluscs: "Molluscs",
+    // RequestCheckButton
+    request_check_button: "Request bill",
+    my_check: "My bill",
+    no_orders_yet: "You haven't placed any orders yet.",
+    no_orders_yet_hint: "Add items to your cart and tap “Place order”.",
+    order_number: "Order",
+    subtotal_excl_vat: "Subtotal (excl. VAT)",
+    service: "Service",
+    paying_with: "Paying with",
+    pay_with_card: "Card",
+    pay_with_cash: "Cash",
+    note_optional: "Note (optional)",
+    note_placeholder: "e.g. “Two separate bills”",
+    sending: "Sending…",
+    sent_check: "Sent ✓",
+    place_order_first: "Place an order first",
+    weak_connection: "Weak connection. Try again.",
+    order_one: "%n order",
+    order_other: "%n orders",
+    // Footer
+    served_with_care: "Served with care",
   },
 } as const;
 
@@ -116,7 +186,7 @@ type AllKeys = keyof (typeof STRINGS)["ro-RO"];
 export type StringKey = Exclude<AllKeys, `${string}_one` | `${string}_other`>;
 // Plural roots declared explicitly. Add new ones when introducing
 // a `<key>_one` / `<key>_other` pair to STRINGS.
-export type PluralKey = "item";
+export type PluralKey = "item" | "order";
 
 type LocaleKey = keyof typeof STRINGS;
 

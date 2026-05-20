@@ -1533,3 +1533,507 @@ Reply **"approved"** and I execute. Things you might want to flip:
   glanceable).
 - **Past members**: keep visible with `(fost membru)` (default) vs hide
   entirely (cleaner, but their contribution disappears from history).
+
+---
+
+## Pending: Diner-side language toggle (RO ⇄ EN) with owner-entered translations
+
+### Goal
+Foreign diners read the menu in English. Restaurant owners type the
+English translation of each item, category, and option themselves in
+the dashboard — guaranteed accuracy, no external service, no recurring
+cost, owner stays in full control of the brand voice. Today every
+diner sees Romanian regardless of who they are.
+
+Supports goals: *improve diner trust and convenience*, *speed up
+ordering*, *reduce staff workload* ("what does sarmale mean?" answered
+in writing), *increase revenue* (tourists order more when they
+understand the menu), *operational control* (owner owns the wording).
+
+### User roles affected
+- **Diner** (public, unauthenticated). Gains the visible RO/EN toggle
+  in the top-right of the header and bilingual menu rendering.
+- **Owner / manager**. Gains EN input fields next to RO in the menu
+  forms (category, item). They write translations; nothing is auto-filled.
+
+### Pages / routes affected
+- `/r/[slug]/table/[tableCode]` (diner menu) — toggle in header,
+  bilingual rendering with RO fallback when EN is empty.
+- `/dashboard/menu/new` and `/dashboard/menu/[id]` (item form) — EN
+  fields for `name`, `description`.
+- `/dashboard/menu` (category create/rename sheet) — EN fields for
+  category `name` and `tagline`.
+
+### Translation source (decided)
+**Owner enters translations in the dashboard.** No LLM, no third-party
+translation API. Each translatable field has a sibling `_en` column.
+When the diner is in EN locale, the loader returns the `_en` value if
+non-null, otherwise falls back to the canonical RO value. Empty EN
+fields render the RO value — never blank.
+
+### Data model changes
+New migration `supabase/migrations/0030_menu_en_columns.sql`:
+- `categories`: add `name_en text` (nullable), `tagline_en text` (nullable).
+- `items`: add `name_en text` (nullable), `description_en text` (nullable).
+  *(`tag` skipped — see "Simplest config" below.)*
+- *(option_groups / option_choices skipped — see "Simplest config" below.)*
+- No defaults, no `NOT NULL` constraints — every existing row keeps its
+  data, every new row works without setting these.
+- No new RLS work: the same row-level policies already permit reading
+  these columns alongside their RO siblings, and writes flow through
+  the same owner/manager-gated server actions.
+
+`lib/database.types.ts` is updated in the same commit to match.
+
+Option groups and option choices have **no dashboard editor today**
+(seeded only). The columns are added now so the diner-side rendering
+path is uniformly bilingual, but the dashboard inputs for them are
+**out of scope for v1** — a tiny option editor will land with whatever
+spec eventually adds it. Until then, those translations can be inserted
+manually via SQL or seeded.
+
+### Allergens
+Allergens are an enum-keyed string array (`gluten`, `dairy`, `eggs`, …)
+stored on `items.allergens`. They're translated **statically in
+`lib/menu/i18n.ts`**, not per restaurant:
+- Add allergen keys (`allergen_gluten`, `allergen_dairy`, `allergen_eggs`,
+  `allergen_nuts`, `allergen_peanuts`, `allergen_soy`, `allergen_fish`,
+  `allergen_shellfish`, `allergen_sesame`, `allergen_mustard`,
+  `allergen_celery`, `allergen_sulphites`, `allergen_lupin`,
+  `allergen_molluscs`) — full RO and EN sets.
+- `ItemDetail.tsx` currently calls `item.allergens.join(", ")` raw; we
+  swap it for `item.allergens.map(a => t(\`allergen_\${a}\`)).join(", ")`
+  so allergens render translated regardless of locale.
+- The `MenuItemForm.tsx` `ALLERGEN_OPTIONS` array stays Romanian — that
+  pane is owner-only, RO is fine there.
+
+### API / server actions needed
+- `lib/menu/load.ts` — `loadDinerMenu(slug, locale?)` accepts a locale.
+  When non-canonical, walks the loaded shape and overrides
+  `category.name`, `category.tagline`, `item.name`, `item.description`
+  with their `_en` siblings if present (else keep RO). Single read
+  query — the new columns just get added to existing `SELECT` lists.
+- `lib/menu/load.ts` ITEM_COLS / CATEGORY_COLS — append the new `_en`
+  columns.
+- Server actions for category create/rename and item create/update —
+  accept `name_en` / `description_en` / `tagline_en` form fields
+  (empty string → store as `null`). Same owner/manager auth gate
+  as the existing fields.
+
+### UI changes
+- **`components/menu/LanguageToggle.tsx`** (new) — segmented control
+  `RO | EN` rendered in the header top-right.
+  - Reads current locale from `useLocale()`.
+  - On click: writes a `diner_locale=ro|en` cookie (path `/r/`,
+    `SameSite=Lax`, `Max-Age=2592000`), then `router.refresh()`.
+    No loading spinner needed — the refresh is a normal Server
+    Component re-render against the same DB rows; sub-second.
+- **`app/r/[slug]/table/[tableCode]/page.tsx`** — read the
+  `diner_locale` cookie via `cookies()`, default to
+  `restaurant.locale` (currently `ro-RO`), pass into `loadDinerMenu`
+  and `<LocaleProvider locale={...}>`.
+- **`components/menu/LocaleProvider.tsx`** — no API change; still
+  receives `locale` as a prop, the value just now comes from the cookie
+  when set.
+- **`components/menu/HeroCover.tsx`** — mount `<LanguageToggle />` in
+  the existing top-right cluster. Keep it compact so it doesn't fight
+  the cart pill on small screens.
+- **`components/menu/ItemDetail.tsx`** — swap raw allergen rendering
+  for the translated version (see Allergens section).
+- **`components/dashboard/CategoryFormSheet.tsx`** — add two extra
+  inputs (`name_en`, `tagline_en`) under the existing Romanian ones,
+  labelled clearly as English with a placeholder like *"Optional —
+  shown when diners switch to EN"*. Empty → `null` server-side.
+- **`components/dashboard/MenuItemForm.tsx`** — add two extra inputs
+  (`name_en`, `description_en`) in the existing "Detalii produs"
+  section, each visually grouped with its Romanian sibling (RO on one
+  row, EN on the row below with smaller label "English (optional)").
+
+### Supabase / RLS impact
+- Migration adds five nullable text columns across four tables.
+- No new RLS policies needed; the existing row policies cover the new
+  columns automatically.
+- Run via the standard workflow: `npx supabase migration list` → file
+  appears as `local=0030 remote=<blank>` → `npx supabase db push` →
+  re-verify list, regenerate types.
+
+### Stripe / payment impact
+None.
+
+### Security rules
+- Cross-tenant isolation is unchanged. The `_en` columns are scoped by
+  the same `restaurant_id` FK already on each table.
+- Owner / manager gate on writes is enforced by the existing menu
+  server actions; the new fields ride in the same `formData` and are
+  treated identically.
+- The `diner_locale` cookie is purely a display preference; it carries
+  no authority. Forging it does nothing more than show EN to a diner.
+- Kitchen tickets (`order_items.name_snapshot`,
+  `order_items.options_snapshot`) continue to be written from the
+  server's fresh DB read, which always uses the canonical RO `name` /
+  `label`. The cook never sees an English name on the ticket regardless
+  of which language the diner ordered in. (This is critical — staff
+  read RO, diners can read either.)
+
+### Edge cases
+- **EN cookie set but no EN translations exist on this menu** —
+  everything falls back to RO seamlessly. The toggle still appears and
+  is clickable; the experience is just "the menu happens to be RO".
+- **Owner saves EN with leading/trailing whitespace or empty string** —
+  server action trims; empty string stored as `null` so the fallback
+  path triggers cleanly. (Empty string in DB would falsely look like an
+  intentional translation.)
+- **Diner mid-cart switches locale** — cart references items by id, so
+  the cart re-renders the same items with new labels. No state loss.
+  Order placement still snapshots RO names server-side.
+- **Owner edits the RO name but forgets to update EN** — the stale EN
+  string still serves. This is the expected trade-off of manual
+  translations; owner can clear the EN field to fall back to current
+  RO at any time. (A future iteration could surface "EN out of sync"
+  warnings in the dashboard; out of scope.)
+- **Diner accidentally types the URL on desktop / clears cookies** —
+  default locale is the restaurant's configured `locale` (today
+  `ro-RO`), so the page renders RO until they tap EN.
+- **Option group / option choice has no dashboard EN editor in v1** —
+  those columns exist and are read by the loader, but until the editor
+  ships the diner sees Romanian option labels regardless of locale.
+  This is acceptable for v1 because the most visible foreign-diner
+  pain is dish names + descriptions, not option labels.
+
+### Done criteria
+- Toggle visible top-right of `/r/maison/table/T1` on mobile + desktop;
+  RO highlighted by default; tap EN flips the entire visible page
+  (header, category chips, item rows, item detail modal, cart screen,
+  checkout copy, allergen names).
+- Cookie persists across navigation within `/r/`; flipping back to RO
+  restores Romanian.
+- Migration 0030 applied to the linked Supabase project (verified via
+  `npx supabase migration list` showing `local=0030 remote=0030`).
+- `lib/database.types.ts` includes all five new columns.
+- Dashboard menu form: editing a Maison item and entering EN values
+  for name + description, then refreshing the diner page in EN, shows
+  the entered translations. Clearing the EN field falls back to RO.
+- Dashboard category sheet: same, for `name_en` and `tagline_en`.
+- Kitchen view (`/dashboard/kitchen`) for an order placed in EN locale
+  still shows Romanian dish names and option labels on the ticket.
+- Allergens render in the correct language on the item detail modal.
+- `npm run build` clean; no console errors on either locale.
+
+### Files touched (preview)
+- **New:** `supabase/migrations/0030_menu_en_columns.sql`,
+  `components/menu/LanguageToggle.tsx`.
+- **Edited:** `lib/database.types.ts`, `lib/menu/load.ts`,
+  `lib/menu/i18n.ts` (allergen strings), `lib/menu/actions.ts` (or
+  wherever item / category create/update lives — discover during
+  implementation), `app/r/[slug]/table/[tableCode]/page.tsx`,
+  `components/menu/HeroCover.tsx`, `components/menu/ItemDetail.tsx`
+  (allergen render), `components/dashboard/CategoryFormSheet.tsx`,
+  `components/dashboard/MenuItemForm.tsx`.
+
+### Simplest config (locked in per user request)
+The user asked for the lightest practical version. Locked decisions:
+1. **Toggle**: segmented `RO | EN` chips — clearest affordance, one tap.
+2. **Fallback when EN missing**: render RO transparently — no badges,
+   no warnings, the diner just sees the RO string.
+3. **Dashboard layout**: stacked directly under each RO field with a
+   small "English (optional)" label — owner reads RO, types EN, done,
+   in the same scroll position. No tabs, no second screen.
+4. **Tag translation**: **skipped.** Tags are 1–2 words and often
+   universal (a restaurant can simply choose tag wording that works in
+   both languages — "Popular", "Vegan", "New" / "Nou"). Saves one
+   input per item for the owner.
+5. **Option groups / option choices**: **DB columns also skipped for
+   v1**, not only the dashboard editor. Option groups don't have a
+   dashboard editor yet, and adding columns we don't fill anywhere is
+   dead surface. We'll add them in the same migration that introduces
+   the option-group editor.
+
+Net surface for the owner: **two new fields on the item form, two on
+the category form. That's it.**
+
+### Awaiting approval
+Reply **"approved"** and I execute. If you want any of the locked
+decisions above flipped, just tell me which one — otherwise I proceed
+with the config above.
+
+---
+
+## In progress: Option group / choice EN translations (extends RO ⇄ EN toggle)
+
+### Goal
+Item options were deferred from the original RO ⇄ EN spec ("not visible
+to most foreign diners, no editor exists, will land with the option
+editor"). In practice the option panel inside the item-detail modal
+remains 100% Romanian — group names ("Mărime", "Lapte", "Extra",
+"Gătire", "Adaos", "Cantitate") and choice labels ("Fără lapte", "Lapte
+de vacă", "Anșoa", "Ulei de busuioc extra", "Pahar 175ml"…) — which
+breaks the bilingual promise the toggle now makes. Closing that hole.
+
+Supports same goals as the parent spec: *diner trust*, *speed*,
+*revenue*. Specifically: foreign diners can no longer be hard-blocked
+on a required option group whose words they can't read.
+
+### User roles affected
+- **Diner**: option labels render in EN when the locale cookie is `en`.
+- **Owner / manager**: no UI work in this slice. There is still no
+  dashboard editor for option groups; translations land via seed /
+  manual SQL until that editor ships. Acceptable because options are a
+  fixed, small set on the v1 seed menus.
+
+### Pages / routes affected
+- `/r/[slug]/table/[tableCode]` — `ItemDetail.tsx` option chips show EN.
+- No dashboard surface in this slice.
+
+### Data model changes
+New migration `supabase/migrations/0034_options_en_columns.sql`:
+- `item_options`: add `name_en text` (nullable).
+- `item_option_choices`: add `label_en text` (nullable).
+- Re-issue the `public_item_options` and `public_item_option_choices`
+  views to expose the new columns (same `select-columns-explicitly`
+  pattern as 0031). No row-set change, `security_invoker = true`
+  preserved.
+
+New migration `supabase/migrations/0035_seed_option_en_translations.sql`:
+- Idempotent EN backfill of every option group + choice seeded for
+  Maison and Aroma, matched by `(restaurant_id, parent_name, name)`
+  so re-runs and future renames don't double-write.
+
+`lib/database.types.ts` updated in the same commit.
+
+### API / server actions needed
+- `lib/menu/load.ts` — extend `OPTION_COLS` with `name_en` and
+  `CHOICE_COLS` with `label_en`. Reuse the existing `pickEn` helper to
+  apply EN-with-RO-fallback when the diner locale starts with `en`.
+- No new actions; the deferred dashboard editor will own writes later.
+
+### Supabase / RLS impact
+- Two new nullable columns. The existing row policies on `item_options`
+  and `item_option_choices` already cover them (no policy diff).
+- Views are SECURITY INVOKER; the same `is_published` + `is_available`
+  join filter chain holds.
+
+### Stripe / payment impact
+None.
+
+### Security rules
+- Cross-tenant isolation unchanged (no new FK, no new policy).
+- Kitchen tickets still snapshot RO into `order_items.options_snapshot`
+  — see parent spec. The cook never sees EN regardless of diner locale.
+
+### Edge cases
+- **EN value missing on a choice** → falls back to canonical RO, same
+  as items today.
+- **Whitespace-only EN in DB** → `pickEn` already trims and falls back.
+- **Mid-cart language flip** → cart references choices by id; labels
+  re-render with the active locale. No state loss.
+
+### Done criteria
+- Migration 0034 + 0035 applied (`local=0035 remote=0035` in
+  `npx supabase migration list`).
+- `lib/database.types.ts` carries `name_en` / `label_en`.
+- Opening any Maison item with options (Pappardelle, Burrata, Antricot,
+  Mămăligă, Espresso, Vin alb de casă) on EN locale renders English
+  group names + choice labels. Flipping to RO restores Romanian.
+- Aroma's "Lapte" option on Flat white reads English in EN.
+- Existing RO behaviour unchanged when locale != EN.
+- `npm run build` clean.
+
+### Files touched
+- **New:** `supabase/migrations/0034_options_en_columns.sql`,
+  `supabase/migrations/0035_seed_option_en_translations.sql`.
+- **Edited:** `lib/menu/load.ts`, `lib/database.types.ts`.
+
+---
+
+## Pending: Waiter-side language toggle (RO ⇄ EN) for the floor view
+
+### Goal
+The same RO/EN flip the diner sees lands on `/dashboard/floor`. A
+foreign chelner reads every notification, table tile, action sheet,
+and order-detail panel in English — including the product names of the
+food the diner ordered. Lets restaurants staff non-Romanian-speaking
+servers during peak tourist season without rewriting the app per
+language, and shortens the loop when a diner asks "what's in this
+dish?" — the chelner reads the EN name straight off their tablet.
+
+Supports goals: *reduce order mistakes* (chelner reads the same EN
+name the diner saw in the menu), *speed up ordering/payment*, *reduce
+staff workload* (no mental translation step), *improve restaurant
+operational control* (owner hires the best chelner, not the most
+bilingual one).
+
+### User roles affected
+- **Waiter / owner / manager** on the floor view. Gains a visible
+  RO/EN toggle in the floor header. Choice persists across refreshes
+  and the home-screen-installed PWA via a cookie.
+
+### Pages / routes affected
+- `/dashboard/floor` (chelner floor view). Toggle in the header next
+  to the PushSetup widget. Every UI string + every order-line product
+  name flips locale.
+- No change to `/dashboard/kitchen` or `/dashboard/bar` in this iteration
+  — those stations stay Romanian. Kitchen tickets explicitly snapshot
+  RO so cooks never see EN regardless of locale (parent spec rule).
+
+### Translation source (decided)
+**Cookie-driven, server-rendered, reuses existing `_en` columns.**
+- UI strings: a new `lib/staff/i18n.ts` mirrors the diner translator
+  (`lib/menu/i18n.ts`) — same shape, separate string table because the
+  staff vocabulary diverges sharply from the diner one. RO is canonical.
+- Order line names: server-side overlay against `items.name_en` keyed
+  on `order_items.item_id`. Misses (item deleted, no EN typed yet) fall
+  back to `order_items.name_snapshot` (canonical RO). The same overlay
+  already powers the diner's "My bill" sheet via `loadSessionBill`, so
+  the bill panel inside the action sheet is consistent end-to-end.
+- Option selection labels: still rendered from `options_snapshot` (RO).
+  Adding EN there requires the snapshot to carry both languages at
+  order time — punted to a future migration; the rest of the floor
+  view is fully bilingual without it.
+
+### Data model changes
+None. The migrations from the diner translation track (0030–0035)
+already provide `items.name_en`. No new columns, no new RLS work.
+
+### API / server actions needed
+- `lib/staff/locale.ts` — server-only helper that reads the
+  `staff_locale` cookie and returns `"ro-RO" | "en-US"`. Defaults to
+  RO. Mirrors the diner cookie mechanism (different name + path).
+- `lib/staff/i18n.ts` — string table + `staffTranslator(locale)`.
+- `lib/staff/notifications.ts::listActiveNotifications(..., locale?)`
+  — accepts the resolved locale. When `en-*`, performs a single
+  `items` lookup against the distinct item ids touched by the loaded
+  orders and stitches `nameEn` onto each `StaffOrderLine`. The RO
+  `name` snapshot is always populated.
+- `lib/staff/actions.ts::getTableBillForStaff(tableId, locale?)` —
+  forwards locale to `loadSessionBill`, reusing the existing EN
+  overlay there.
+
+### Client components
+- **New:** `components/staff/StaffLanguageToggle.tsx` — segmented
+  RO/EN pill, cookie writer, `router.refresh()` on flip. Sized for the
+  dark floor header (white-on-transparent chips).
+- **Edited:** `components/staff/FloorLive.tsx` — accepts `locale` prop,
+  runs `staffTranslator(locale)` once, threads `t` + `isEn` + `locale`
+  through every subcomponent. Order-line lists render `line.nameEn ??
+  line.name` when EN is active. Currency / time formatting use
+  `en-US` vs `ro-RO` `Intl` locales for thousand separators and
+  AM/PM-vs-24h.
+- **Edited:** `components/staff/PushSetup.tsx` — accepts `locale`,
+  renders every state ("checking", "blocked", "active", "configure")
+  via the staff translator.
+- **Edited:** `app/dashboard/floor/page.tsx` — resolves the locale
+  server-side via `getStaffLocale()`, places the toggle in the header,
+  passes the locale to `listActiveNotifications` and downstream.
+
+### Security rules
+- Cookie is a UI preference only. No security boundary: the staff
+  membership + RLS already gate every staff-only read, regardless of
+  what locale the client requests.
+- The EN-overlay query runs as the authenticated user (same RLS path
+  as the rest of `listActiveNotifications`). Items belonging to a
+  different restaurant are invisible by row policy, so the lookup
+  can't leak cross-tenant translations.
+
+### Edge cases
+- **Item deleted after the order was placed** → `item_id` is null;
+  `nameEn` stays null; UI falls back to `name_snapshot` (RO).
+- **Item exists but `name_en` empty** → trimmed-empty filter skips it;
+  same RO fallback.
+- **Cookie missing** → defaults to RO so existing chelners see no
+  change.
+- **Locale flip mid-session** → `router.refresh()` re-renders the
+  server tree; the bill panel re-fetches via its existing effect (now
+  keyed on `locale`).
+
+### Done criteria
+- Floor view header shows a `RO | EN` chip pair beside push.
+- Tapping EN flips every chrome string (eyebrows, banner, station
+  pills, action-sheet copy, bill panel, push widget, error toasts).
+- Product names inside "Vezi comanda" / "Order details" render the
+  English `items.name_en` value when available; missing translations
+  fall back to RO without breaking layout.
+- Currency / clock formatting follow the active locale.
+- `npm run build` clean. Existing RO behaviour unchanged when the
+  cookie is absent.
+
+### Files touched
+- **New:** `lib/staff/i18n.ts`, `lib/staff/locale.ts`,
+  `components/staff/StaffLanguageToggle.tsx`.
+- **Edited:** `app/dashboard/floor/page.tsx`,
+  `components/staff/FloorLive.tsx`, `components/staff/PushSetup.tsx`,
+  `lib/staff/notifications.ts`, `lib/staff/actions.ts`.
+
+### Follow-up: Kitchen / Bar prep boards, push payloads, option labels
+This pass extends the same `staff_locale` cookie to the prep boards and
+to push notifications, and translates the option-group / option-choice
+labels that show under each order line.
+
+- **Migration:** `supabase/migrations/0036_push_subscription_locale.sql`
+  adds a nullable `locale` column to `push_subscriptions`. The push
+  fan-out resolves a per-device payload based on that column; missing /
+  NULL falls back to RO so legacy rows keep working. The column is
+  stamped by `savePushSubscription` (subscribe time) AND by a
+  fire-and-forget call from `StaffLanguageToggle` after every flip, AND
+  by a server-side `syncStaffPushLocaleForCurrentUser` invoked on every
+  `/dashboard/floor` render to cover subs that pre-date the column.
+- **Push helpers (`lib/staff/push.ts`):** `sendPushToRestaurant`,
+  `sendPushToUser`, and `sendPushForSession` now accept either a static
+  `PushPayload` or a `(locale: string | null) => PushPayload` factory.
+  `sendToSubs` enriches every subscription with its stored locale via a
+  tolerant second SELECT (degrades to legacy RO if the column doesn't
+  exist yet), then resolves the factory once per locale and caches the
+  serialised body. The three caller sites — `lib/orders/place.ts`,
+  `lib/orders/kitchen-actions.ts`, `lib/staff/actions.ts::requestCheck`
+  — were rewritten as factories that read `staffTranslator(locale)`.
+- **Prep boards:** `app/dashboard/kitchen/page.tsx` and
+  `app/dashboard/bar/page.tsx` resolve the staff locale, forward it to
+  `listKitchenTickets(restaurantId, station, locale?)`, and render a
+  light-tone `StaffLanguageToggle` directly inside the prep header so
+  cooks / bartenders flip RO ⇄ EN without detouring through the floor.
+  `lib/orders/kitchen.ts` now also pulls `item_id` for every line and,
+  when EN is active, overlays `items.name_en` onto each
+  `KitchenTicketLine.nameEn`.
+- **Option-label EN overlay:** `lib/orders/place.ts` now persists
+  `group_id` + `choice_id` inside `options_snapshot` alongside the
+  canonical RO labels. The new shared helper
+  `lib/staff/option-en-overlay.ts` exposes `loadOptionEnOverlay()` —
+  two flat `IN (…)` selects against `item_options` /
+  `item_option_choices` — that `lib/orders/kitchen.ts`,
+  `lib/staff/notifications.ts`, and `lib/orders/session-bill.ts` call
+  once per batch to translate option group names AND choice labels
+  ("Mărime: Simplu" → "Size: Single"). Orders placed before this change
+  have no IDs in their snapshot and keep their RO labels — the helper
+  falls through silently when an ID is missing.
+- **StaffLanguageToggle:** gained a `tone="dark" | "light"` prop so the
+  same component renders on the dark floor header AND on the parchment
+  KDS pages.
+
+### Follow-up done criteria
+- `/dashboard/kitchen` and `/dashboard/bar` carry an RO/EN chip in
+  their header. Flipping translates the eyebrow, station label,
+  "%n active orders" counter, empty-state hint, "Note:" prefix, item
+  count footer, GATA button, "Sending…" busy label, and the
+  "no bartender" banner on the bar page.
+- New orders placed by a diner who has at least one option configured
+  render the option group + choice label in EN under the product name
+  on every staff surface (kitchen ticket, bar ticket, floor "View
+  order" panel, action-sheet bill panel, diner "My bill" sheet).
+- Push notifications received by a chelner with `locale = 'en-US'` on
+  their `push_subscriptions` row arrive in English — "Table T1
+  requesting bill", "Table T1 · New order", "Table T1 · Bar READY".
+- Item / option translations missing or empty fall back to RO without
+  breaking the layout.
+- `npx supabase migration list` shows 0036 in sync remote.
+- `npm run build` clean.
+
+### Follow-up files touched
+- **New:** `supabase/migrations/0036_push_subscription_locale.sql`,
+  `lib/staff/option-en-overlay.ts`.
+- **Edited:** `app/dashboard/kitchen/page.tsx`,
+  `app/dashboard/bar/page.tsx`, `components/staff/KitchenLive.tsx`,
+  `components/staff/StaffLanguageToggle.tsx`,
+  `lib/orders/kitchen.ts`, `lib/orders/place.ts`,
+  `lib/orders/kitchen-actions.ts`, `lib/orders/session-bill.ts`,
+  `lib/staff/i18n.ts`, `lib/staff/actions.ts`, `lib/staff/push.ts`,
+  `lib/staff/notifications.ts`, `lib/database.types.ts`.
+

@@ -40,7 +40,7 @@ export function RequestCheckButton({
   acceptsCash,
   sessionBill,
 }: Props) {
-  const { formatPrice } = useLocale();
+  const { t, formatPrice } = useLocale();
   const [open, setOpen] = useState(false);
   const [method, setMethod] = useState<"card" | "cash" | "">(
     acceptsCard ? "card" : acceptsCash ? "cash" : ""
@@ -88,7 +88,7 @@ export function RequestCheckButton({
       } catch {
         setStatus({
           kind: "error",
-          message: "Conexiune slabă. Reîncearcă.",
+          message: t("weak_connection"),
         });
       }
     });
@@ -103,9 +103,9 @@ export function RequestCheckButton({
           setStatus({ kind: "idle" });
         }}
         className="inline-flex items-center justify-center h-10 px-5 rounded-pill bg-ink text-white text-caption font-semibold tracking-[-0.005em] hover:bg-ink-80 transition-colors shadow-[0_6px_18px_-6px_rgba(0,0,0,0.35)]"
-        aria-label="Cere nota"
+        aria-label={t("request_check_button")}
       >
-        Cere nota
+        {t("request_check_button")}
       </button>
 
       {open ? (
@@ -117,12 +117,12 @@ export function RequestCheckButton({
           <header className="shrink-0 flex items-center justify-between">
             <div>
               <h3 className="text-tagline font-display font-semibold">
-                Nota mea
+                {t("my_check")}
               </h3>
               <p className="text-caption text-ink-muted mt-1">
-                Masa {tableCode}
+                {t("table_label")} {tableCode}
                 {hasOrders
-                  ? ` · ${orderCount} ${orderCount === 1 ? "comandă" : "comenzi"} · ${itemCount} ${itemCount === 1 ? "articol" : "articole"}`
+                  ? ` · ${t("order", { n: orderCount })} · ${t("item", { n: itemCount })}`
                   : ""}
               </p>
             </div>
@@ -131,7 +131,7 @@ export function RequestCheckButton({
               onClick={() => {
                 if (status.kind !== "sending") setOpen(false);
               }}
-              aria-label="Închide"
+              aria-label={t("close")}
               className="w-9 h-9 rounded-full flex items-center justify-center text-ink-muted hover:bg-parchment"
             >
               <X size={18} strokeWidth={1.75} />
@@ -140,17 +140,15 @@ export function RequestCheckButton({
 
           {!hasOrders ? (
             <div className="flex-1 overflow-y-auto mt-6 text-center text-ink-muted text-body">
-              Nu ai plasat nicio comandă încă.
-              <div className="text-caption mt-1">
-                Adaugă produse în coș și apasă „Plasează comanda".
-              </div>
+              {t("no_orders_yet")}
+              <div className="text-caption mt-1">{t("no_orders_yet_hint")}</div>
             </div>
           ) : (
             <div className="flex-1 overflow-y-auto -mx-5 sm:-mx-6 px-5 sm:px-6 mt-4">
               {sessionBill?.orders.map((order, idx) => (
                 <div key={order.id} className="mb-4 last:mb-0">
                   <div className="text-body font-semibold text-ink-80 mb-1.5">
-                    Comanda {idx + 1}
+                    {t("order_number")} {idx + 1}
                   </div>
                   <ul className="space-y-2">
                     {order.lines.map((line) => (
@@ -183,41 +181,41 @@ export function RequestCheckButton({
 
               <div className="mt-4 pt-3 border-t border-hairline space-y-1.5 text-body">
                 <div className="flex justify-between text-ink-muted">
-                  <span>Subtotal (fără TVA)</span>
+                  <span>{t("subtotal_excl_vat")}</span>
                   <span className="tabular-nums">{formatPrice(sessionBill?.subtotalBani ?? 0)}</span>
                 </div>
                 <div className="flex justify-between text-ink-muted">
-                  <span>TVA</span>
+                  <span>{t("vat")}</span>
                   <span className="tabular-nums">{formatPrice(sessionBill?.taxBani ?? 0)}</span>
                 </div>
                 {(sessionBill?.serviceChargeBani ?? 0) > 0 ? (
                   <div className="flex justify-between text-ink-muted">
-                    <span>Service</span>
+                    <span>{t("service")}</span>
                     <span className="tabular-nums">{formatPrice(sessionBill?.serviceChargeBani ?? 0)}</span>
                   </div>
                 ) : null}
                 <div className="flex justify-between text-tagline font-display text-ink font-semibold pt-1">
-                  <span>Total</span>
+                  <span>{t("total")}</span>
                   <span className="tabular-nums">{formatPrice(grandTotal)}</span>
                 </div>
               </div>
 
               {acceptsCard || acceptsCash ? (
                 <div className="mt-5">
-                  <p className="text-body text-ink-80 font-medium mb-2">Plătești cu</p>
+                  <p className="text-body text-ink-80 font-medium mb-2">{t("paying_with")}</p>
                   <div className="grid grid-cols-2 gap-2">
                     {acceptsCard ? (
                       <Chip
                         active={method === "card"}
                         onClick={() => setMethod("card")}
-                        label="Card"
+                        label={t("pay_with_card")}
                       />
                     ) : null}
                     {acceptsCash ? (
                       <Chip
                         active={method === "cash"}
                         onClick={() => setMethod("cash")}
-                        label="Cash"
+                        label={t("pay_with_cash")}
                       />
                     ) : null}
                   </div>
@@ -226,11 +224,11 @@ export function RequestCheckButton({
 
               <div className="mt-5 mb-2">
                 <label className="text-body text-ink-80 font-medium">
-                  Mențiune (opțional)
+                  {t("note_optional")}
                   <input
                     value={note}
                     onChange={(e) => setNote(e.target.value.slice(0, 200))}
-                    placeholder="ex. „Două facturi separate"
+                    placeholder={t("note_placeholder")}
                     className="w-full mt-1.5 h-12 px-3 bg-canvas border border-hairline rounded-sm text-body placeholder:text-ink-muted focus:outline-none focus:border-action"
                   />
                 </label>
@@ -246,12 +244,12 @@ export function RequestCheckButton({
               className="w-full h-12 rounded-pill bg-ink text-white text-body font-semibold tracking-[-0.005em] shadow-[0_8px_22px_-8px_rgba(0,0,0,0.4)] hover:bg-ink-80 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {status.kind === "sending"
-                ? "Se trimite…"
+                ? t("sending")
                 : status.kind === "success"
-                  ? "Trimis ✓"
+                  ? t("sent_check")
                   : hasOrders
-                    ? `Cere nota · ${formatPrice(grandTotal)}`
-                    : "Plasează o comandă mai întâi"}
+                    ? `${t("request_check_button")} · ${formatPrice(grandTotal)}`
+                    : t("place_order_first")}
             </button>
 
             {status.kind === "success" ? (

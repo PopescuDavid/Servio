@@ -18,13 +18,18 @@
 //   2. if that closes the LAST station for the order, raises an
 //      `order_ready` notification + push so the waiter gets pinged.
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2 } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/browser";
 import { markOrderReadyAtStation } from "@/lib/orders/kitchen-actions";
 import type { KitchenTicket } from "@/lib/orders/kitchen";
+import {
+  staffTranslator,
+  isStaffEnLocale,
+  type StaffTranslator,
+} from "@/lib/staff/i18n";
 
 type Station = "kitchen" | "bar";
 
@@ -34,6 +39,10 @@ type Props = {
   initialTickets: KitchenTicket[];
   currency: string;
   locale: string;
+  // Optional. When provided, renders into the header right beside the
+  // active-orders count so cooks / bartenders can flip RO ⇄ EN
+  // without having to detour through /dashboard/floor.
+  languageToggle?: React.ReactNode;
 };
 
 // Module-scope singleton so we don't churn AudioContexts on every chime.
@@ -137,8 +146,11 @@ export function KitchenLive({
   initialTickets,
   currency,
   locale,
+  languageToggle,
 }: Props) {
   const router = useRouter();
+  const t = useMemo(() => staffTranslator(locale), [locale]);
+  const isEn = isStaffEnLocale(locale);
   const [tickets, setTickets] = useState(initialTickets);
   // `null` during SSR + initial hydration so the elapsed-time label doesn't
   // produce different text on server vs client (server renders `0:31`,
@@ -230,43 +242,45 @@ export function KitchenLive({
     };
   }, [restaurantId, station, router]);
 
-  const stationLabel = station === "bar" ? "Bar" : "Bucătărie";
+  const stationLabel =
+    station === "bar" ? t("kds_station_bar") : t("kds_station_kitchen");
 
   return (
     <div className="flex flex-col gap-6">
       <header className="flex items-end justify-between gap-4 flex-wrap">
         <div>
           <p className="text-fine uppercase tracking-wider text-ink-muted">
-            Prep
+            {t("kds_prep_eyebrow")}
           </p>
           <h2 className="mt-0.5">{stationLabel}</h2>
         </div>
-        <span className="text-caption text-ink-muted">
-          {tickets.length}{" "}
-          {tickets.length === 1 ? "comandă activă" : "comenzi active"}
-        </span>
+        <div className="flex items-center gap-3">
+          {languageToggle ?? null}
+          <span className="text-caption text-ink-muted">
+            {t("kds_active_orders", { n: tickets.length })}
+          </span>
+        </div>
       </header>
 
       {tickets.length === 0 ? (
         <div className="bg-white border border-hairline rounded-lg p-10 text-center">
-          <p className="text-body text-ink-80">
-            Nicio comandă activă. Totul e gata.
-          </p>
+          <p className="text-body text-ink-80">{t("kds_none_active_title")}</p>
           <p className="text-fine text-ink-muted mt-1">
-            Vei vedea aici fiecare comandă plasată de o masă, cu tot ce
-            trebuie pregătit la {stationLabel.toLowerCase()}.
+            {t("kds_none_active_hint", { m: stationLabel.toLowerCase() })}
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {tickets.map((t) => (
+          {tickets.map((ticket) => (
             <TicketCard
-              key={t.orderId}
-              ticket={t}
+              key={ticket.orderId}
+              ticket={ticket}
               station={station}
               nowMs={now}
               currency={currency}
               locale={locale}
+              t={t}
+              isEn={isEn}
             />
           ))}
         </div>
@@ -281,6 +295,8 @@ function TicketCard({
   nowMs,
   currency,
   locale,
+  t,
+  isEn,
 }: {
   ticket: KitchenTicket;
   station: Station;
@@ -289,6 +305,8 @@ function TicketCard({
   nowMs: number | null;
   currency: string;
   locale: string;
+  t: StaffTranslator;
+  isEn: boolean;
 }) {
   const [busy, startTransition] = useTransition();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -351,7 +369,7 @@ function TicketCard({
       <header className="px-4 pt-4 pb-3 flex items-baseline justify-between gap-3 border-b border-hairline">
         <div className="min-w-0 flex items-baseline gap-2 flex-wrap">
           <h3 className="text-tagline font-display font-semibold leading-none">
-            Masa {ticket.tableCode}
+            {t("table")} {ticket.tableCode}
           </h3>
           {ticket.tableLabel ? (
             <span className="text-caption text-ink-muted truncate">
@@ -378,7 +396,9 @@ function TicketCard({
               {l.quantity}×
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-body text-ink leading-tight">{l.name}</p>
+              <p className="text-body text-ink leading-tight">
+                {isEn && l.nameEn ? l.nameEn : l.name}
+              </p>
               {l.selections.length > 0 ? (
                 <p className="text-fine text-ink-80 mt-0.5">
                   {l.selections
@@ -393,14 +413,13 @@ function TicketCard({
 
       {ticket.notes ? (
         <div className="mx-4 mb-3 text-fine text-ink-80 bg-canvas border border-hairline rounded-md p-2">
-          <span className="font-medium">Notă:</span> {ticket.notes}
+          <span className="font-medium">{t("kds_note_label")}</span>{" "}
+          {ticket.notes}
         </div>
       ) : null}
 
       <div className="px-4 pb-3 flex items-center justify-between gap-2 text-fine text-ink-muted border-t border-hairline pt-2.5">
-        <span>
-          {totalQty} {totalQty === 1 ? "articol" : "articole"}
-        </span>
+        <span>{t("kds_items_count", { n: totalQty })}</span>
         <span className="tabular-nums">
           {(ticket.totalBani / 100).toLocaleString(locale, {
             minimumFractionDigits: 2,
@@ -421,7 +440,7 @@ function TicketCard({
         className="m-3 mt-0 h-14 rounded-md bg-[#1f7a3a] hover:bg-[#1a6831] text-white text-lead font-display font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 active:scale-[0.99] transition-transform"
       >
         <CheckCircle2 size={22} strokeWidth={2} />
-        {busy ? "Trimit…" : "GATA"}
+        {busy ? t("kds_sending") : t("kds_ready_button")}
       </button>
     </article>
   );

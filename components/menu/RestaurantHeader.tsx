@@ -20,6 +20,7 @@
 import { useEffect, useState } from "react";
 import { Search, X } from "lucide-react";
 import { useLocale } from "./LocaleProvider";
+import { LanguageToggle } from "./LanguageToggle";
 
 type Props = {
   brandMark: string;
@@ -153,6 +154,7 @@ export function RestaurantHeader({
         )}
 
         <div className="ml-auto flex items-center gap-2 shrink-0">
+          <LanguageToggle />
           <button
             aria-label={searchOpen ? t("close") : t("open_search")}
             onClick={onToggleSearch}

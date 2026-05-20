@@ -1,8 +1,11 @@
 import { redirect } from "next/navigation";
 
 import { KitchenLive } from "@/components/staff/KitchenLive";
+import { StaffLanguageToggle } from "@/components/staff/StaffLanguageToggle";
 import { getActiveMembership } from "@/lib/auth/current";
 import { listKitchenTickets } from "@/lib/orders/kitchen";
+import { getStaffLocale } from "@/lib/staff/locale";
+import { staffTranslator } from "@/lib/staff/i18n";
 import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -23,13 +26,23 @@ export default async function KitchenDisplayPage() {
   const supabase = createClient();
   const { data: rest } = await supabase
     .from("restaurants")
-    .select("currency, locale")
+    .select("currency")
     .eq("id", active.restaurant_id)
     .maybeSingle();
   const currency = rest?.currency ?? "ron";
-  const locale = rest?.locale ?? "ro-RO";
+  // KDS locale follows the same `staff_locale` cookie the floor view
+  // uses, so a chelner who flipped to EN there sees the same language
+  // on the kitchen / bar boards. The previous restaurant-level locale
+  // was effectively always RO and only drove number formatting; we
+  // collapse to a single source of truth (the staff cookie) here.
+  const locale = getStaffLocale();
+  const t = staffTranslator(locale);
 
-  const tickets = await listKitchenTickets(active.restaurant_id, "kitchen");
+  const tickets = await listKitchenTickets(
+    active.restaurant_id,
+    "kitchen",
+    locale
+  );
 
   return (
     <KitchenLive
@@ -38,6 +51,13 @@ export default async function KitchenDisplayPage() {
       initialTickets={tickets}
       currency={currency}
       locale={locale}
+      languageToggle={
+        <StaffLanguageToggle
+          locale={locale}
+          ariaLabel={t("language_aria")}
+          tone="light"
+        />
+      }
     />
   );
 }

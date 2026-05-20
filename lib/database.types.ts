@@ -101,9 +101,11 @@ export type Database = {
           image_url: string | null
           is_active: boolean
           name: string
+          name_en: string | null
           position: number
           restaurant_id: string
           tagline: string
+          tagline_en: string | null
           theme: Database["public"]["Enums"]["tile_theme"]
           updated_at: string
         }
@@ -114,9 +116,11 @@ export type Database = {
           image_url?: string | null
           is_active?: boolean
           name: string
+          name_en?: string | null
           position?: number
           restaurant_id: string
           tagline?: string
+          tagline_en?: string | null
           theme?: Database["public"]["Enums"]["tile_theme"]
           updated_at?: string
         }
@@ -127,9 +131,11 @@ export type Database = {
           image_url?: string | null
           is_active?: boolean
           name?: string
+          name_en?: string | null
           position?: number
           restaurant_id?: string
           tagline?: string
+          tagline_en?: string | null
           theme?: Database["public"]["Enums"]["tile_theme"]
           updated_at?: string
         }
@@ -157,6 +163,7 @@ export type Database = {
           is_default: boolean
           item_option_id: string
           label: string
+          label_en: string | null
           position: number
           price_delta_bani: number
           restaurant_id: string
@@ -168,6 +175,7 @@ export type Database = {
           is_default?: boolean
           item_option_id: string
           label: string
+          label_en?: string | null
           position?: number
           price_delta_bani?: number
           restaurant_id: string
@@ -179,6 +187,7 @@ export type Database = {
           is_default?: boolean
           item_option_id?: string
           label?: string
+          label_en?: string | null
           position?: number
           price_delta_bani?: number
           restaurant_id?: string
@@ -223,6 +232,7 @@ export type Database = {
           item_id: string
           kind: Database["public"]["Enums"]["option_kind"]
           name: string
+          name_en: string | null
           position: number
           restaurant_id: string
           updated_at: string
@@ -234,6 +244,7 @@ export type Database = {
           item_id: string
           kind?: Database["public"]["Enums"]["option_kind"]
           name: string
+          name_en?: string | null
           position?: number
           restaurant_id: string
           updated_at?: string
@@ -245,6 +256,7 @@ export type Database = {
           item_id?: string
           kind?: Database["public"]["Enums"]["option_kind"]
           name?: string
+          name_en?: string | null
           position?: number
           restaurant_id?: string
           updated_at?: string
@@ -287,16 +299,19 @@ export type Database = {
           cost_bani: number | null
           created_at: string
           description: string
+          description_en: string | null
           id: string
           image_url: string | null
           img_colors: string[]
           is_available: boolean
           name: string
+          name_en: string | null
           position: number
           price_bani: number
           restaurant_id: string
           station: Database["public"]["Enums"]["station"]
           tag: string | null
+          tag_en: string | null
           updated_at: string
           volume_ml: number | null
           weight_grams: number | null
@@ -307,16 +322,19 @@ export type Database = {
           cost_bani?: number | null
           created_at?: string
           description?: string
+          description_en?: string | null
           id?: string
           image_url?: string | null
           img_colors?: string[]
           is_available?: boolean
           name: string
+          name_en?: string | null
           position?: number
           price_bani: number
           restaurant_id: string
           station?: Database["public"]["Enums"]["station"]
           tag?: string | null
+          tag_en?: string | null
           updated_at?: string
           volume_ml?: number | null
           weight_grams?: number | null
@@ -327,16 +345,19 @@ export type Database = {
           cost_bani?: number | null
           created_at?: string
           description?: string
+          description_en?: string | null
           id?: string
           image_url?: string | null
           img_colors?: string[]
           is_available?: boolean
           name?: string
+          name_en?: string | null
           position?: number
           price_bani?: number
           restaurant_id?: string
           station?: Database["public"]["Enums"]["station"]
           tag?: string | null
+          tag_en?: string | null
           updated_at?: string
           volume_ml?: number | null
           weight_grams?: number | null
@@ -634,6 +655,7 @@ export type Database = {
           endpoint: string
           id: string
           last_used_at: string
+          locale: string | null
           p256dh: string
           restaurant_id: string
           user_agent: string | null
@@ -645,6 +667,7 @@ export type Database = {
           endpoint: string
           id?: string
           last_used_at?: string
+          locale?: string | null
           p256dh: string
           restaurant_id: string
           user_agent?: string | null
@@ -656,6 +679,7 @@ export type Database = {
           endpoint?: string
           id?: string
           last_used_at?: string
+          locale?: string | null
           p256dh?: string
           restaurant_id?: string
           user_agent?: string | null
@@ -963,9 +987,11 @@ export type Database = {
           id: string | null
           image_url: string | null
           name: string | null
+          name_en: string | null
           position: number | null
           restaurant_id: string | null
           tagline: string | null
+          tagline_en: string | null
           theme: Database["public"]["Enums"]["tile_theme"] | null
         }
         Relationships: [
@@ -991,6 +1017,7 @@ export type Database = {
           is_default: boolean | null
           item_option_id: string | null
           label: string | null
+          label_en: string | null
           position: number | null
           price_delta_bani: number | null
         }
@@ -1018,6 +1045,7 @@ export type Database = {
           item_id: string | null
           kind: Database["public"]["Enums"]["option_kind"] | null
           name: string | null
+          name_en: string | null
           position: number | null
         }
         Relationships: [
@@ -1042,14 +1070,17 @@ export type Database = {
           allergens: string[] | null
           category_id: string | null
           description: string | null
+          description_en: string | null
           id: string | null
           image_url: string | null
           img_colors: string[] | null
           name: string | null
+          name_en: string | null
           position: number | null
           price_bani: number | null
           restaurant_id: string | null
           tag: string | null
+          tag_en: string | null
           volume_ml: number | null
           weight_grams: number | null
         }
@@ -1168,8 +1199,8 @@ export type Database = {
       claim_notification_atomic: {
         Args: {
           p_notification_id: string
-          p_user_id: string
           p_restaurant_id: string
+          p_user_id: string
         }
         Returns: string
       }
@@ -1184,27 +1215,27 @@ export type Database = {
       }
       merge_notification_ready: {
         Args: {
-          p_restaurant_id: string
-          p_order_id: string
-          p_station: string
-          p_ready_at: string
-          p_total_bani: number
           p_item_count: number
           p_order_fully_ready: boolean
+          p_order_id: string
+          p_ready_at: string
+          p_restaurant_id: string
+          p_station: string
+          p_total_bani: number
         }
-        Returns: string | null
+        Returns: string
       }
       merge_notification_served: {
         Args: {
-          p_restaurant_id: string
           p_order_id: string
-          p_station: string
+          p_restaurant_id: string
           p_served_at: string
+          p_station: string
           p_user_id: string
         }
         Returns: {
-          notification_id: string | null
           fully_served: boolean
+          notification_id: string
           was_resolved: boolean
         }[]
       }

@@ -45,6 +45,15 @@ function trimToLen(raw: FormDataEntryValue | null, max: number): string {
   return String(raw ?? "").trim().slice(0, max);
 }
 
+// EN translation fields are nullable. We normalise empty / whitespace
+// input back to NULL so the diner-side loader's RO fallback kicks in
+// cleanly — empty string in the DB would falsely look like an
+// intentional empty translation.
+function trimOrNull(raw: FormDataEntryValue | null, max: number): string | null {
+  const v = trimToLen(raw, max);
+  return v.length === 0 ? null : v;
+}
+
 // ---------- create --------------------------------------------------------
 
 export type CreateCategoryResult =
@@ -63,6 +72,8 @@ export async function createCategory(
     return { ok: false, error: "Numele este obligatoriu." };
   }
   const tagline = trimToLen(formData.get("tagline"), 200);
+  const nameEn = trimOrNull(formData.get("name_en"), 80);
+  const taglineEn = trimOrNull(formData.get("tagline_en"), 200);
 
   const supabase = createClient();
 
@@ -86,6 +97,8 @@ export async function createCategory(
       // tagline is NOT NULL with a '' default at the DB level — pass the
       // trimmed string (possibly empty) rather than null.
       tagline,
+      name_en: nameEn,
+      tagline_en: taglineEn,
       position: nextPosition,
       // theme + hero_img_colors stay at column defaults; we'll surface them
       // in a future "brand & visual" task.
@@ -122,12 +135,16 @@ export async function renameCategory(
     return { ok: false, error: "Numele este obligatoriu." };
   }
   const tagline = trimToLen(formData.get("tagline"), 200);
+  const nameEn = trimOrNull(formData.get("name_en"), 80);
+  const taglineEn = trimOrNull(formData.get("tagline_en"), 200);
 
   const supabase = createClient();
   // tagline is NOT NULL — empty string clears it back to the default.
+  // EN columns are nullable; empty input is stored as null so the
+  // diner-side fallback to RO triggers.
   const { error } = await supabase
     .from("categories")
-    .update({ name, tagline })
+    .update({ name, tagline, name_en: nameEn, tagline_en: taglineEn })
     .eq("id", id)
     .eq("restaurant_id", active.restaurant_id);
   if (error) return { ok: false, error: error.message };
