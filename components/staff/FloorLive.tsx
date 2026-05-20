@@ -67,16 +67,33 @@ type Props = {
   currentUserRole: MemberRole;
 };
 
+// Module-scope singleton so we don't churn AudioContexts on every chime.
+// Mirrors the pattern in KitchenLive — each AudioContext allocation is
+// non-trivial (graph node setup) and browsers cap how many can live at
+// once, so reusing the same context across every chime keeps the floor
+// view snappy even when alerts arrive back-to-back.
+let audioCtx: AudioContext | null = null;
+function getAudioCtx(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  if (audioCtx) return audioCtx;
+  const AudioCtxCtor =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext })
+      .webkitAudioContext;
+  if (!AudioCtxCtor) return null;
+  try {
+    audioCtx = new AudioCtxCtor();
+  } catch {
+    return null;
+  }
+  return audioCtx;
+}
+
 // Pleasant chime synthesized on the fly — no asset bundle, no 404s.
 function playChime() {
-  if (typeof window === "undefined") return;
+  const ctx = getAudioCtx();
+  if (!ctx) return;
   try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.connect(gain);
@@ -452,10 +469,14 @@ function NotificationFeed({
   // owner-only override toggle) has the prop ready and we don't have
   // to re-thread the data path.
   void currentUserRole;
-  const visible = notifications.filter((n) => {
-    if (n.status === "pending") return true;
-    return n.claimedBy === currentUserId;
-  });
+  const visible = useMemo(
+    () =>
+      notifications.filter((n) => {
+        if (n.status === "pending") return true;
+        return n.claimedBy === currentUserId;
+      }),
+    [notifications, currentUserId]
+  );
   const hiddenClaimedCount = notifications.length - visible.length;
 
   if (visible.length === 0) {
@@ -478,17 +499,24 @@ function NotificationFeed({
   // done, the other still cooking) come next so the waiter can grab
   // what's available without waiting. Plain alerts after that.
   // Within each tier: pending before claimed, oldest first.
-  const sorted = [...visible].sort((a, b) => {
-    const ra = getReadyState(a);
-    const rb = getReadyState(b);
-    const tierA = ra.full ? 0 : ra.any ? 1 : 2;
-    const tierB = rb.full ? 0 : rb.any ? 1 : 2;
-    if (tierA !== tierB) return tierA - tierB;
-    if (a.status === b.status) {
-      return a.createdAt < b.createdAt ? -1 : 1;
-    }
-    return a.status === "pending" ? -1 : 1;
-  });
+  //
+  // Memoised on `visible` so the per-second `nowMs` tick that re-renders
+  // this whole feed (for elapsed-time labels) doesn't re-sort the array.
+  const sorted = useMemo(
+    () =>
+      [...visible].sort((a, b) => {
+        const ra = getReadyState(a);
+        const rb = getReadyState(b);
+        const tierA = ra.full ? 0 : ra.any ? 1 : 2;
+        const tierB = rb.full ? 0 : rb.any ? 1 : 2;
+        if (tierA !== tierB) return tierA - tierB;
+        if (a.status === b.status) {
+          return a.createdAt < b.createdAt ? -1 : 1;
+        }
+        return a.status === "pending" ? -1 : 1;
+      }),
+    [visible]
+  );
 
   return (
     <section>
