@@ -173,6 +173,7 @@ export function ItemDetail({ item, editingIndex, initialLine, onClose }: Props) 
               src={item.imageUrl}
               alt=""
               className="w-full h-full object-cover"
+              decoding="async"
             />
           ) : (
             <div
