@@ -14,6 +14,22 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
+import { getUsersByIds } from "@/lib/dashboard/team";
+
+// Re-export client-safe range types/constants so existing server callers
+// (e.g. app/dashboard/page.tsx) can keep importing from `analytics`.
+export {
+  RANGE_OPTIONS,
+  parseRangeDays,
+  WAITER_RANGE_OPTIONS,
+  parseWaiterRangeDays,
+  parseWaiterSort,
+  type RangeDays,
+  type WaiterRangeDays,
+  type WaiterSort,
+  type WaiterSortKey,
+  type WaiterSortDir,
+} from "@/lib/dashboard/ranges";
 
 const COUNTED_STATUSES = ["paid", "preparing", "ready", "served"] as const;
 
@@ -38,19 +54,6 @@ export type HourlyPoint = {
   revenueBani: number;
   orderCount: number;
 };
-
-// Acceptable range sizes for the selectable sales window. Centralized so
-// the URL parser, the selector UI, and the analytics fetchers can all
-// import the same source of truth.
-export const RANGE_OPTIONS = [7, 14, 30, 90] as const;
-export type RangeDays = (typeof RANGE_OPTIONS)[number];
-
-export function parseRangeDays(raw: string | undefined): RangeDays {
-  const n = Number(raw);
-  return (RANGE_OPTIONS as readonly number[]).includes(n)
-    ? (n as RangeDays)
-    : 14;
-}
 
 export type ItemRow = {
   itemId: string | null;
@@ -412,4 +415,140 @@ export async function getTopBottomItems(
     }));
 
   return { top, bottom, neverSold };
+}
+
+// ---------- waiter productivity --------------------------------------------
+
+export type WaiterRow = {
+  userId: string;
+  // Local-part of the email (before "@"), so the dashboard widget reads as
+  // a roster of names rather than a wall of full addresses. Falls back to
+  // the raw email and finally to "(necunoscut)" when we can't resolve.
+  name: string;
+  // Distinct table sessions for which this waiter was the claimer AND at
+  // least one paid order landed within the window. This is what an owner
+  // means by "how many tables did they get."
+  tablesServed: number;
+  ordersServed: number;
+  revenueBani: number;
+};
+
+function nameFromEmail(email: string): string {
+  if (!email) return "(necunoscut)";
+  const at = email.indexOf("@");
+  return at > 0 ? email.slice(0, at) : email;
+}
+
+// Productivity ranking for the current waiter roster. Same time window
+// semantics as getDailyRevenue: paid_at >= windowStart, non-cancelled.
+// Tables = distinct claimed sessions that had ≥1 paid order in the window.
+//
+// Strictly limited to users whose CURRENT role is `waiter`. Owners /
+// managers who happen to claim tables don't appear here — the widget is
+// for ranking the waiter team, not for surfacing floor-time of leadership.
+export async function getWaiterProductivity(
+  restaurantId: string,
+  tz: string,
+  days = 7,
+  now: Date = new Date()
+): Promise<WaiterRow[]> {
+  const supabase = createClient();
+
+  // 1) Roster: current waiters only. If there are none, short-circuit —
+  // no query, no UI section.
+  const { data: memberRows, error: membersErr } = await supabase
+    .from("restaurant_members")
+    .select("user_id, role")
+    .eq("restaurant_id", restaurantId)
+    .eq("role", "waiter")
+    .not("user_id", "is", null);
+  if (membersErr) throw membersErr;
+
+  const waiterIds = new Set<string>(
+    (memberRows ?? [])
+      .map((m) => m.user_id)
+      .filter((id): id is string => !!id)
+  );
+  if (waiterIds.size === 0) return [];
+
+  // 2) Window aligned to calendar days in the restaurant's tz. days=1 means
+  // "today only" (from today's local midnight to now); days=7 means "today
+  // + 6 prior calendar days". Matches getDailyRevenue / getKpis semantics
+  // so the totals on this widget reconcile with the sales chart.
+  const todayStart = localMidnightUtc(ymd(now, tz), tz);
+  const windowStart = new Date(
+    todayStart.getTime() - (days - 1) * 24 * 60 * 60 * 1000
+  );
+
+  const { data: orderRows, error: ordersErr } = await supabase
+    .from("orders")
+    .select("total_bani, table_session_id, status, paid_at")
+    .eq("restaurant_id", restaurantId)
+    .in("status", [...COUNTED_STATUSES])
+    .not("paid_at", "is", null)
+    .gte("paid_at", windowStart.toISOString());
+  if (ordersErr) throw ordersErr;
+
+  // 3) Sessions referenced by those orders → claimed_by.
+  const sessionIds = Array.from(
+    new Set(
+      (orderRows ?? [])
+        .map((o) => o.table_session_id)
+        .filter((id): id is string => !!id)
+    )
+  );
+
+  const claimerBySession = new Map<string, string | null>();
+  if (sessionIds.length > 0) {
+    const { data: sessionRows, error: sessionsErr } = await supabase
+      .from("table_sessions")
+      .select("id, claimed_by")
+      .in("id", sessionIds);
+    if (sessionsErr) throw sessionsErr;
+    for (const s of sessionRows ?? []) {
+      claimerBySession.set(s.id, s.claimed_by);
+    }
+  }
+
+  // 4) Aggregate per claimer — but only count claimers who are current
+  // waiters. Orders claimed by an owner/manager are silently dropped from
+  // this widget's totals (they're not the audience here).
+  type Agg = { tables: Set<string>; orders: number; revenue: number };
+  const aggByUser = new Map<string, Agg>();
+  for (const o of orderRows ?? []) {
+    if (!o.table_session_id) continue;
+    const claimer = claimerBySession.get(o.table_session_id);
+    if (!claimer || !waiterIds.has(claimer)) continue;
+    let row = aggByUser.get(claimer);
+    if (!row) {
+      row = { tables: new Set(), orders: 0, revenue: 0 };
+      aggByUser.set(claimer, row);
+    }
+    row.tables.add(o.table_session_id);
+    row.orders += 1;
+    row.revenue += o.total_bani ?? 0;
+  }
+
+  // 5) Resolve names. Show every current waiter, even with zero activity,
+  // so idle staff are visible at the bottom of the list.
+  const userInfo = await getUsersByIds([...waiterIds]);
+
+  const rows: WaiterRow[] = [];
+  for (const userId of waiterIds) {
+    const stats = aggByUser.get(userId);
+    const email = userInfo.get(userId)?.email ?? "";
+    rows.push({
+      userId,
+      name: nameFromEmail(email),
+      tablesServed: stats?.tables.size ?? 0,
+      ordersServed: stats?.orders ?? 0,
+      revenueBani: stats?.revenue ?? 0,
+    });
+  }
+
+  // Order alphabetically for a stable baseline; the table component owns
+  // the user-facing sort (URL-driven via ?waiterSort=).
+  rows.sort((a, b) => a.name.localeCompare(b.name));
+
+  return rows;
 }

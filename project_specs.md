@@ -1338,3 +1338,198 @@ Reply **"approved"** and I execute. Things you might want to flip:
 - **Tagline field**: include (default) vs drop (simpler; you can keep using empty taglines).
 - **Delete with items**: block (default) vs "move to another category" picker (more UX, more code).
 - **Sheet vs modal**: bottom sheet on mobile + centered modal on desktop (default) vs always-centered modal.
+
+---
+
+## Current task: Waiter productivity stats on Sumar (dashboard summary)
+
+### Feature goal
+Show owners/managers a glanceable ranking of waiters by productivity on the
+main dashboard summary page, so they can spot who is carrying the floor and
+who is lagging. Supports goals: **reduce staff workload (by reallocating)**,
+**improve operational control**, and **increase revenue** (by recognising
+top performers and coaching the rest).
+
+### User role(s) affected
+- `owner`, `manager`: see the new section on `/dashboard`.
+- `waiter`, `kitchen`, `bar`: unaffected — they don't see `/dashboard`.
+
+### Pages / routes affected
+- `app/dashboard/page.tsx` — render the new section underneath the existing
+  "Atenție — vânzări mici" / "Produse care nu s-au vândut deloc" blocks.
+- No new route. No diner-facing change.
+
+### Data model changes
+**None.** The productivity signal is already in the schema:
+
+- `orders.table_session_id → table_sessions.id`
+- `table_sessions.claimed_by → auth.users.id` (set the moment a waiter
+  claims the table from the floor view — see migration 0026)
+- `restaurant_members(user_id, role)` tells us which `claimed_by` ids
+  belong to staff of this restaurant
+- Waiter display name = email from `auth.users` (same fallback the team
+  page already uses; no profile name field exists yet — out of scope to
+  add one for this feature)
+
+### API / server actions needed
+One new server-only analytics function:
+
+```ts
+// lib/dashboard/analytics.ts
+export type WaiterRow = {
+  userId: string;            // claimed_by
+  name: string;              // email (or "(fost membru)" when no longer on team)
+  isCurrentMember: boolean;  // false if they left the restaurant
+  ordersServed: number;      // count of paid, non-cancelled orders
+  revenueBani: number;       // sum of total_bani
+};
+
+export type WaiterProductivity = {
+  top: WaiterRow[];       // up to 3, sorted desc by revenueBani
+  bottom: WaiterRow[];    // up to 3, sorted asc by revenueBani — only
+                          //   waiters who served ≥1 order in the window
+                          //   AND are still on the team
+  zero: WaiterRow[];      // current waiters with 0 orders in window
+};
+
+export async function getWaiterProductivity(
+  restaurantId: string,
+  days: number,        // reuses the existing range selector window
+  now?: Date,
+): Promise<WaiterProductivity>;
+```
+
+Query plan:
+1. Pull paid + non-cancelled orders in the window with their
+   `table_session_id`.
+2. Pull the matching `table_sessions` to get `claimed_by` per session.
+   Drop orders whose session has `claimed_by IS NULL` (counter / unclaimed
+   table) — they shouldn't penalise any specific waiter.
+3. Aggregate by `claimed_by`: orders served + revenue sum.
+4. Pull `restaurant_members` filtered to `role = 'waiter'` for this
+   restaurant. (Owners/managers who claim tables count too — include
+   them under their role badge.)
+5. Resolve names via the existing admin `listUsers` pattern from
+   `lib/dashboard/team.ts` (factor out a `getEmailsByUserId(userIds)`
+   helper so both call sites share it — first call to it is here, so
+   small refactor is justified).
+6. Bucket into `top`, `bottom`, `zero` per the type above.
+
+Reuse the existing `RANGE_OPTIONS` selector — same window as the sales /
+peak-hours charts.
+
+### Supabase / RLS impact
+- No new tables, no new policies.
+- The query runs server-side via the authenticated SSR client. RLS already
+  scopes `orders` and `table_sessions` by membership, so the join stays
+  tenant-safe.
+- `auth.users` email lookup uses the admin client, same pattern as
+  `lib/dashboard/team.ts`. The server action is invoked only from a route
+  already gated to `owner|manager` (see existing redirects in
+  `app/dashboard/page.tsx`).
+
+### Stripe / payment impact
+None.
+
+### Security rules
+- Only `owner` and `manager` see the section — enforced by the existing
+  `/dashboard` redirect rules (waiter → floor, kitchen → kitchen, bar
+  → bar).
+- No waiter ids or emails are exposed to the diner app.
+- Past members (`restaurant_members` row removed) keep their historical
+  contribution visible to the owner — that's the whole point of the
+  retrospective view — but they're labelled `(fost membru)` and never
+  appear in the "bottom" list (you can't coach someone who left).
+
+### UI
+New component `components/dashboard/WaiterRankList.tsx`. Lightweight,
+matches the existing `ItemRankList` visual rhythm so the page reads as
+one coherent dashboard.
+
+Layout under the existing item-rank section:
+
+```
+Productivitate chelneri          ultimele {days} de zile
+
+🥇 Maria P.                       42 comenzi   ·   3.840 lei
+🥈 Andrei M.                      31 comenzi   ·   2.910 lei
+🥉 Ioana R.                       28 comenzi   ·   2.620 lei
+
+Atenție — mai puține comenzi servite
+   Vlad D.                         4 comenzi   ·     410 lei
+   Cristina B.                     2 comenzi   ·     180 lei
+
+Fără comenzi servite în această perioadă
+   Radu I., Elena S.
+```
+
+Rules:
+- Hide the whole section if the restaurant has zero waiter activity AND
+  zero current waiters (i.e. solo owner with no team).
+- Use the medal glyphs (🥇🥈🥉) only on the top-3 row — easy to scan.
+  No emojis anywhere else (per repo style).
+- Show `email` truncated to local-part if no display name available
+  (e.g. `maria.popescu` from `maria.popescu@…`). Avoid showing full
+  emails in a glanceable widget.
+- Currency formatting reuses the same `currency` / `locale` props the
+  rest of the dashboard already threads through.
+
+### Edge cases
+- **Session never claimed**: order has session with `claimed_by IS NULL`.
+  Don't attribute. Don't surface as "unknown waiter" — that's noise.
+- **Waiter left mid-window**: still counted in `top`; never in `bottom`;
+  labelled `(fost membru)`. Their `restaurant_members` row is gone, so
+  detection is "userId not present in current waiters set".
+- **Owner / manager claimed a table** (they can use floor view too):
+  count them, label their row with their role (`(manager)`). Keeps the
+  list honest — if the owner is doing 60% of the work, that's a signal.
+- **Identical revenue tie**: secondary sort by orders served, then by
+  email asc. Deterministic, so the list doesn't flicker on refresh.
+- **Range window = 7 / 14 / 30 / 90 days**: same selector, same window
+  semantics — `paid_at >= windowStart`, non-cancelled.
+- **Restaurant has only one waiter**: show them under "Top" only; hide
+  "Atenție" + "Fără comenzi" sub-blocks (nothing to compare against).
+
+### Done criteria
+- [ ] `lib/dashboard/analytics.ts` has `getWaiterProductivity` + types.
+- [ ] Email-resolution helper extracted from `lib/dashboard/team.ts` and
+      shared (so we don't duplicate the `listUsers` pagination loop).
+- [ ] `components/dashboard/WaiterRankList.tsx` renders top / bottom /
+      zero blocks with the layout above.
+- [ ] `app/dashboard/page.tsx` calls the new fetcher in the same
+      `Promise.all` as the other analytics queries.
+- [ ] Section hides cleanly when no waiter data exists.
+- [ ] `npm run build` is clean.
+- [ ] Manual check in `npm run dev`: select 7d / 14d / 30d / 90d and
+      confirm the list reorders correctly; close a session and verify
+      its waiter's count went up.
+- [ ] `lib/database.types.ts` untouched (no schema change).
+
+### Code files touched
+- `lib/dashboard/analytics.ts` — new fetcher + types
+- `lib/dashboard/team.ts` — extract shared `getEmailsByUserId` helper
+- `components/dashboard/WaiterRankList.tsx` — new component
+- `app/dashboard/page.tsx` — wire the section in
+
+### Out of scope (next pass)
+- A dedicated `/dashboard/team/performance` page with per-waiter trend
+  charts, shift-by-shift breakdowns, tips/upsell rates.
+- "Average order value per waiter" — meaningful but easy to misread
+  (waiters at upscale-menu tables look better automatically); add later
+  with a coaching guide.
+- Adding a `display_name` column to `restaurant_members` so we don't
+  rely on email local-parts.
+- Realtime updates of the productivity panel (current dashboard refresh
+  on visibility-change is good enough for an owner glance).
+
+### Awaiting approval
+Reply **"approved"** and I execute. Things you might want to flip:
+- **Metric primary sort**: revenue (default — what an owner cares about)
+  vs orders served (rewards hustle independent of table value).
+- **Show owner/manager who claim tables**: include (default — honest
+  picture) vs filter to `role = 'waiter'` only (cleaner but hides
+  reality when the owner is on the floor).
+- **Top / bottom size**: 3 / 3 (default) vs 5 / 5 (more detail, less
+  glanceable).
+- **Past members**: keep visible with `(fost membru)` (default) vs hide
+  entirely (cleaner, but their contribution disappears from history).

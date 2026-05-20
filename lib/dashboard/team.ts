@@ -24,6 +24,46 @@ export type TeamMember = {
   createdAt: string;
 };
 
+export type UserInfo = { email: string; confirmed: boolean };
+
+// Resolve email + confirmation state for a set of auth user ids by paging
+// through the admin user list. Shared by the team list and analytics
+// surfaces — auth.users is not selectable from the authenticated client,
+// so this is the only way to get the data in bulk.
+//
+// Returns an empty Map when given no ids. Safe to call with duplicates.
+export async function getUsersByIds(
+  userIds: string[]
+): Promise<Map<string, UserInfo>> {
+  const out = new Map<string, UserInfo>();
+  if (userIds.length === 0) return out;
+
+  const wanted = new Set(userIds);
+  const admin = createAdminClient();
+
+  // Pull in pages of 1000. We never expect more than a couple thousand,
+  // even in mature SaaS state. For larger scale we'd switch to a custom
+  // RPC that joins to auth.users server-side.
+  let page = 1;
+  const perPage = 1000;
+  for (let i = 0; i < 10; i++) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage });
+    if (error) break;
+    for (const u of data?.users ?? []) {
+      if (wanted.has(u.id)) {
+        out.set(u.id, {
+          email: u.email ?? "",
+          confirmed: !!u.email_confirmed_at || !!u.confirmed_at,
+        });
+      }
+    }
+    if (!data || data.users.length < perPage) break;
+    page++;
+  }
+
+  return out;
+}
+
 export async function listTeam(restaurantId: string): Promise<TeamMember[]> {
   const supabase = createClient();
 
@@ -35,45 +75,13 @@ export async function listTeam(restaurantId: string): Promise<TeamMember[]> {
   if (error) throw error;
   if (!rows || rows.length === 0) return [];
 
-  // Resolve emails via admin client. We page through the admin user list
-  // once and index by id — at v1 scale every restaurant has < 100 members,
-  // and `listUsers` is the only way to get user_metadata in bulk through
-  // the admin API.
-  //
-  // For larger scale we'd switch to a custom RPC that joins to auth.users
-  // server-side; for now this is fine.
-  const admin = createAdminClient();
   const userIds = rows
     .map((r) => r.user_id)
     .filter((id): id is string => !!id);
-
-  const emailById = new Map<string, { email: string; confirmed: boolean }>();
-  if (userIds.length > 0) {
-    // Pull in pages of 1000. We never expect more than a couple thousand,
-    // even in mature SaaS state.
-    let page = 1;
-    const perPage = 1000;
-    for (let i = 0; i < 10; i++) {
-      const { data, error: listErr } = await admin.auth.admin.listUsers({
-        page,
-        perPage,
-      });
-      if (listErr) break;
-      for (const u of data?.users ?? []) {
-        if (userIds.includes(u.id)) {
-          emailById.set(u.id, {
-            email: u.email ?? "",
-            confirmed: !!u.email_confirmed_at || !!u.confirmed_at,
-          });
-        }
-      }
-      if (!data || data.users.length < perPage) break;
-      page++;
-    }
-  }
+  const userById = await getUsersByIds(userIds);
 
   return rows.map((r) => {
-    const info = r.user_id ? emailById.get(r.user_id) : undefined;
+    const info = r.user_id ? userById.get(r.user_id) : undefined;
     return {
       id: r.id,
       userId: r.user_id,

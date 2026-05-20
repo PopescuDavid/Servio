@@ -4,6 +4,7 @@ import { KPICard } from "@/components/dashboard/KPICard";
 import { SalesChart } from "@/components/dashboard/SalesChart";
 import { HourlyChart } from "@/components/dashboard/HourlyChart";
 import { ItemRankList } from "@/components/dashboard/ItemRankList";
+import { WaiterRankList } from "@/components/dashboard/WaiterRankList";
 import { DashboardRealtimeRefresher } from "@/components/dashboard/DashboardRealtimeRefresher";
 import {
   getActiveMembership,
@@ -14,14 +15,21 @@ import {
   getHourlyDistribution,
   getKpis,
   getTopBottomItems,
+  getWaiterProductivity,
   parseRangeDays,
+  parseWaiterRangeDays,
+  parseWaiterSort,
 } from "@/lib/dashboard/analytics";
 import { createClient } from "@/lib/supabase/server";
 
 // Fresh on every navigation — KPIs are cheap and we want them current.
 export const dynamic = "force-dynamic";
 
-type SearchParams = { days?: string };
+type SearchParams = {
+  days?: string;
+  waiterDays?: string;
+  waiterSort?: string;
+};
 
 export default async function DashboardHome({
   searchParams,
@@ -59,12 +67,15 @@ export default async function DashboardHome({
   // top/bottom-seller lists stay on the longer 30-day baseline since
   // weekly swings would make their rankings too volatile to act on.
   const days = parseRangeDays(searchParams.days);
+  const waiterDays = parseWaiterRangeDays(searchParams.waiterDays);
+  const waiterSort = parseWaiterSort(searchParams.waiterSort);
 
-  const [kpis, daily, hourly, ranks] = await Promise.all([
+  const [kpis, daily, hourly, ranks, waiters] = await Promise.all([
     getKpis(active.restaurant_id, tz),
     getDailyRevenue(active.restaurant_id, tz, days),
     getHourlyDistribution(active.restaurant_id, tz, days),
     getTopBottomItems(active.restaurant_id, 30, 5),
+    getWaiterProductivity(active.restaurant_id, tz, waiterDays),
   ]);
 
   return (
@@ -153,6 +164,15 @@ export default async function DashboardHome({
           />
         </section>
       ) : null}
+
+      <WaiterRankList
+        rows={waiters}
+        days={waiterDays}
+        sort={waiterSort}
+        salesDays={days}
+        currency={currency}
+        locale={locale}
+      />
     </div>
   );
 }

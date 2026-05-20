@@ -20,7 +20,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Volume2, VolumeX } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/browser";
 import { markOrderReadyAtStation } from "@/lib/orders/kitchen-actions";
@@ -38,10 +38,11 @@ type Props = {
 
 // Module-scope singleton so we don't churn AudioContexts on every chime.
 // Browsers force a freshly-created AudioContext into the `suspended` state
-// until the page has received a real user gesture (click / tap / key). The
-// kitchen tablet can sit idle for minutes between orders, so we can't
-// rely on incidental interaction — we expose an explicit "Activează
-// sunetul" button that resumes this context within a gesture handler.
+// until the page has received a real user gesture. We can't legally
+// bypass that — so instead of asking the cook to tap a "Sunet" button,
+// we attach a one-shot resume to ANY first interaction with the document
+// (pointerdown / touchstart / keydown). After that the chime plays
+// automatically on every new order for the rest of the session.
 let audioCtx: AudioContext | null = null;
 function getAudioCtx(): AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -57,6 +58,36 @@ function getAudioCtx(): AudioContext | null {
     return null;
   }
   return audioCtx;
+}
+
+// Wire up first-gesture audio unlock. Called once per mount; the gesture
+// listeners self-remove the moment any of them fires. Also attempts an
+// immediate resume() — that succeeds when the browser has already granted
+// autoplay to this origin (e.g. the cook reloaded the page).
+function armAudioUnlock(): () => void {
+  const ctx = getAudioCtx();
+  if (!ctx) return () => {};
+  if (ctx.state !== "suspended") return () => {};
+
+  // Best-effort optimistic resume. Browsers that require a gesture will
+  // just leave the state as `suspended` and we fall through to the
+  // listener-based unlock below.
+  ctx.resume().catch(() => {});
+
+  const unlock = () => {
+    ctx.resume().catch(() => {});
+    cleanup();
+  };
+  const cleanup = () => {
+    document.removeEventListener("pointerdown", unlock);
+    document.removeEventListener("touchstart", unlock);
+    document.removeEventListener("keydown", unlock);
+  };
+  // `passive: true` keeps these from blocking scroll/touch behaviour.
+  document.addEventListener("pointerdown", unlock, { passive: true });
+  document.addEventListener("touchstart", unlock, { passive: true });
+  document.addEventListener("keydown", unlock, { passive: true });
+  return cleanup;
 }
 
 function playChime() {
@@ -115,12 +146,6 @@ export function KitchenLive({
   // The useEffect below sets it on mount and ticks every second.
   const [now, setNow] = useState<number | null>(null);
 
-  // Audio enablement: the AudioContext can only be resumed inside a real
-  // user gesture, so we surface an explicit "Activează sunetul" button
-  // until the cook taps it once. After that it stays unlocked for the
-  // session and every new-ticket chime plays without extra interaction.
-  const [audioEnabled, setAudioEnabled] = useState(false);
-
   // Track order IDs we've already chimed on so realtime echoes don't
   // re-ping the prep station on every status update.
   const knownIdsRef = useRef<Set<string>>(
@@ -145,6 +170,11 @@ export function KitchenLive({
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
+
+  // Arm audio unlock on mount. After the first user interaction anywhere
+  // on the document the AudioContext resumes and subsequent chimes play
+  // without further intervention.
+  useEffect(() => armAudioUnlock(), []);
 
   useEffect(() => {
     const supabase = createClient();
@@ -202,26 +232,6 @@ export function KitchenLive({
 
   const stationLabel = station === "bar" ? "Bar" : "Bucătărie";
 
-  const enableAudio = () => {
-    const ctx = getAudioCtx();
-    if (!ctx) {
-      // No Web Audio API at all (very old browser). Mark enabled anyway
-      // so we don't keep nagging — vibration may still work.
-      setAudioEnabled(true);
-      return;
-    }
-    const finalize = () => {
-      setAudioEnabled(true);
-      // Play a short confirmation beep so the user knows it worked.
-      playChime();
-    };
-    if (ctx.state === "suspended") {
-      ctx.resume().then(finalize).catch(finalize);
-    } else {
-      finalize();
-    }
-  };
-
   return (
     <div className="flex flex-col gap-6">
       <header className="flex items-end justify-between gap-4 flex-wrap">
@@ -231,27 +241,10 @@ export function KitchenLive({
           </p>
           <h2 className="mt-0.5">{stationLabel}</h2>
         </div>
-        <div className="flex items-center gap-3">
-          {!audioEnabled ? (
-            <button
-              type="button"
-              onClick={enableAudio}
-              className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-pill bg-[#1f7a3a] hover:bg-[#1a6831] text-white text-caption font-medium"
-            >
-              <VolumeX size={16} strokeWidth={2} />
-              Activează sunetul
-            </button>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 h-10 px-3 rounded-pill bg-canvas border border-hairline text-ink-80 text-fine">
-              <Volume2 size={14} strokeWidth={2} />
-              Sunet activ
-            </span>
-          )}
-          <span className="text-caption text-ink-muted">
-            {tickets.length}{" "}
-            {tickets.length === 1 ? "comandă activă" : "comenzi active"}
-          </span>
-        </div>
+        <span className="text-caption text-ink-muted">
+          {tickets.length}{" "}
+          {tickets.length === 1 ? "comandă activă" : "comenzi active"}
+        </span>
       </header>
 
       {tickets.length === 0 ? (

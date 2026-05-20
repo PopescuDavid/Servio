@@ -1,21 +1,25 @@
-// Per-day SVG bar chart for the dashboard's sales window. No charting
-// library — keeps the dependency footprint zero and the component
-// server-renderable.
+"use client";
+
+// Per-day bar chart for the dashboard's sales window.
 //
-// Why bars instead of a line: the old line chart with first/mid/last
-// labels left owners squinting to figure out which dot was "today" or
-// "Friday last week". Bars give a clear "what happened on which day"
-// read, plus per-day labels, weekday hints under each label (for ≤30
-// day ranges), a dashed average line, and per-bar SVG tooltips with the
+// HTML/flex layout (not SVG): bars share the container width equally so
+// nothing horizontally scrolls regardless of range. Each bar is an
+// interactive button — hovering / focusing opens a styled tooltip with
 // exact figures.
 //
-// Scales to container width through `preserveAspectRatio="none"`; a
-// dynamic min-width keeps each bar at least ~6px wide on phones so the
-// 90-day view doesn't compress into a smear (horizontal scroll on
-// mobile is the trade-off).
+// Visual budget kept tight on purpose:
+//   * Two bar states only (today vs everything else)
+//   * Inline value labels only on the two bars an owner cares about
+//     (today + best day) — every other bar's value lives in the tooltip.
+//   * 3 Y-axis ticks (max, ~half, 0). Two soft gridlines.
+//   * Date axis labels at a cadence that prevents overlap on the 90-day
+//     view, while still always showing the first / last / today.
+
+import { useState } from "react";
 
 import { formatBani } from "@/lib/menu/format";
-import type { DailyPoint, RangeDays } from "@/lib/dashboard/analytics";
+import type { DailyPoint } from "@/lib/dashboard/analytics";
+import type { RangeDays } from "@/lib/dashboard/ranges";
 import { DaysRangeSelector } from "./DaysRangeSelector";
 
 type Props = {
@@ -26,11 +30,36 @@ type Props = {
   days: RangeDays;
 };
 
-const W = 800;
-const H = 240;
-const PAD_X = 24;
-const PAD_TOP = 18;
-const PAD_BOT = 48;
+// "245 RON" / "1,2k RON" — short enough for axis labels + inline pips.
+function formatBaniCompact(bani: number, currency: string): string {
+  const lei = bani / 100;
+  const suffix = ` ${currency.toUpperCase()}`;
+  if (lei >= 1000) {
+    const k = lei / 1000;
+    const text = k.toLocaleString("ro-RO", {
+      maximumFractionDigits: k >= 10 ? 0 : 1,
+    });
+    return `${text}k${suffix}`;
+  }
+  return `${Math.round(lei).toLocaleString("ro-RO")}${suffix}`;
+}
+
+// "Nice" max so the top of the Y axis lands on a clean number.
+function niceCeil(value: number): number {
+  if (value <= 0) return 1;
+  const exp = Math.floor(Math.log10(value));
+  const base = Math.pow(10, exp);
+  const norm = value / base;
+  let step: number;
+  if (norm <= 1) step = 1;
+  else if (norm <= 2) step = 2;
+  else if (norm <= 2.5) step = 2.5;
+  else if (norm <= 5) step = 5;
+  else step = 10;
+  return step * base;
+}
+
+const PLOT_HEIGHT_PX = 220;
 
 export function SalesChart({
   points,
@@ -38,6 +67,8 @@ export function SalesChart({
   locale = "ro-RO",
   days,
 }: Props) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
   if (points.length === 0) {
     return (
       <div className="bg-canvas border border-hairline rounded-md p-6 flex flex-wrap items-center justify-between gap-3">
@@ -50,16 +81,9 @@ export function SalesChart({
   }
 
   const N = points.length;
-  const innerW = W - PAD_X * 2;
-  const innerH = H - PAD_TOP - PAD_BOT;
-  const slot = innerW / N;
-  // Slightly narrower bars on dense ranges so neighbouring days don't
-  // look glued together.
-  const barWidthRatio = N <= 14 ? 0.68 : N <= 30 ? 0.58 : 0.52;
-  const barW = slot * barWidthRatio;
-  const barOffset = (slot - barW) / 2;
-
-  const max = Math.max(...points.map((p) => p.revenueBani), 1);
+  const dataMax = Math.max(...points.map((p) => p.revenueBani), 1);
+  const max = niceCeil(dataMax);
+  const yMid = Math.round(max / 2);
 
   // getDailyRevenue seeds one bucket per day in the window sorted ASC, so
   // the last point is always today.
@@ -77,8 +101,7 @@ export function SalesChart({
   const avgPerDay = isEmpty ? 0 : Math.round(totalRevenue / N);
   const activeDays = points.filter((p) => p.revenueBani > 0).length;
 
-  // YYYY-MM-DD → Date. UTC anchor + UTC formatting keeps weekdays
-  // deterministic regardless of the server's wall clock timezone.
+  // YYYY-MM-DD → Date in UTC. Keeps weekday calc deterministic.
   const parseDay = (ymd: string) => {
     const [y, m, d] = ymd.split("-").map(Number);
     return new Date(Date.UTC(y, m - 1, d));
@@ -110,19 +133,32 @@ export function SalesChart({
       timeZone: "UTC",
     }).format(parseDay(ymd));
 
-  // Label cadence kept loose enough to avoid overlap on the densest
-  // (90-day) range while still showing every day on the short ones.
-  const labelEvery = N <= 14 ? 1 : N <= 30 ? 2 : N <= 60 ? 5 : 7;
-  const showWeekday = N <= 30;
+  // Cadence picked so visible labels stay roughly ≥45px apart on a
+  // typical 800px container (the dashboard's natural width). The 90-day
+  // view ends up showing ~9-10 dated ticks instead of 90 overlapping ones.
+  const labelEvery =
+    N <= 7
+      ? 1
+      : N <= 14
+        ? 2
+        : N <= 30
+          ? 3
+          : N <= 45
+            ? 5
+            : N <= 60
+              ? 7
+              : 10;
+  // Weekdays only when there's space — anything beyond 14 bars and the
+  // single-letter weekday under each date becomes visual hash.
+  const showWeekday = N <= 14;
   const useShortDate = N <= 14;
 
-  // Bar minimum so individual bars stay visible on phones. 8px per day
-  // means 14 days = 112px (comfortable), 90 days = 720px (horizontal
-  // scroll on small phones, acceptable trade for clarity).
-  const minWidthPx = Math.max(600, N * 8);
-
-  const avgY =
-    isEmpty ? 0 : PAD_TOP + innerH - (avgPerDay / max) * innerH;
+  // Bar gap shrinks as N grows so neighbouring days don't merge visually
+  // even when each slot is only ~10px wide.
+  const barGapPx = N <= 14 ? 4 : N <= 30 ? 3 : N <= 60 ? 2 : 1;
+  // Bar width relative to its flex slot — narrower on dense ranges so
+  // there's visible whitespace between days even when the chart is wide.
+  const barWidthPct = N <= 14 ? 70 : N <= 30 ? 65 : N <= 60 ? 60 : 70;
 
   return (
     <div className="bg-canvas border border-hairline rounded-md p-5 flex flex-col gap-3">
@@ -134,159 +170,253 @@ export function SalesChart({
           <p className="text-fine text-ink-muted">
             Total: {formatBani(totalRevenue, currency, locale)} ·{" "}
             {totalOrders} comenzi
-            {isEmpty ? " — încă nimic plătit." : ""}
+            {!isEmpty ? (
+              <>
+                {" "}
+                · medie{" "}
+                <span className="text-ink">
+                  {formatBani(avgPerDay, currency, locale)}
+                </span>{" "}
+                / zi
+              </>
+            ) : (
+              " — încă nimic plătit."
+            )}
           </p>
         </div>
         <DaysRangeSelector current={days} />
       </header>
 
-      <div className="w-full overflow-x-auto">
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          preserveAspectRatio="none"
-          role="img"
-          aria-label="Grafic vânzări zilnice"
-          className="w-full h-[240px] block"
-          style={{ minWidth: `${minWidthPx}px` }}
+      <div className="flex items-stretch gap-2">
+        {/* Y-axis labels — three ticks (top / mid / 0) keeps the gutter
+            uncluttered while still letting the owner estimate bar heights.
+            Pinned outside the plot so they never move when bars change. */}
+        <div
+          className="relative w-12 shrink-0 text-fine text-ink-muted tabular-nums"
+          style={{ height: `${PLOT_HEIGHT_PX}px` }}
+          aria-hidden
         >
-          {/* Baseline */}
-          <line
-            x1={PAD_X}
-            x2={W - PAD_X}
-            y1={PAD_TOP + innerH}
-            y2={PAD_TOP + innerH}
-            stroke="#e0e0e0"
-            strokeWidth={1}
-          />
-
-          {/* Average line — dashed, subtle. The footer Stats already
-              spell out the numeric value, so we don't label it on-chart. */}
-          {!isEmpty && avgPerDay > 0 ? (
-            <line
-              x1={PAD_X}
-              x2={W - PAD_X}
-              y1={avgY}
-              y2={avgY}
-              stroke="#0066cc"
-              strokeWidth={1}
-              strokeDasharray="3 5"
-              opacity={0.4}
-            />
-          ) : null}
-
-          {/* Bars */}
-          {points.map((p, i) => {
-            const x = PAD_X + i * slot + barOffset;
-            const isToday = p.day === todayYmd;
-            const isBest = bestDay !== null && p.day === bestDay.day;
-            const empty = p.revenueBani === 0;
-
-            // Empty days get a 2px stub at the baseline so the day still
-            // registers visually instead of vanishing — same intent as
-            // the hourly chart's empty-hour ticks.
-            if (empty) {
-              return (
-                <g key={p.day}>
-                  <rect
-                    x={x}
-                    y={PAD_TOP + innerH - 2}
-                    width={barW}
-                    height={2}
-                    fill="#e6e6e6"
-                  />
-                  <title>{`${dateFull(p.day)}: nicio comandă`}</title>
-                </g>
-              );
-            }
-
-            const h = (p.revenueBani / max) * innerH;
-            const y = PAD_TOP + innerH - h;
-            // Today gets the solid action colour; best day gets a
-            // medium shade so the owner can spot it at a glance even
-            // when today isn't best; other days a soft fill.
-            const fill = isToday
-              ? "#0066cc"
-              : isBest
-                ? "rgba(0,102,204,0.55)"
-                : "rgba(0,102,204,0.25)";
-
-            const tooltip = `${dateFull(p.day)} · ${formatBani(p.revenueBani, currency, locale)} · ${p.orderCount} ${p.orderCount === 1 ? "comandă" : "comenzi"}${isToday ? " (azi)" : ""}`;
-
-            return (
-              <g key={p.day}>
-                <rect
-                  x={x}
-                  y={y}
-                  width={barW}
-                  height={h}
-                  fill={fill}
-                  rx={2}
-                />
-                <title>{tooltip}</title>
-              </g>
-            );
-          })}
-
-          {/* Date axis — first, last, today, and every Nth always shown. */}
-          {points.map((p, i) => {
-            const isToday = p.day === todayYmd;
-            const show =
-              isToday || i === 0 || i === N - 1 || i % labelEvery === 0;
-            if (!show) return null;
-
-            const cx = PAD_X + i * slot + slot / 2;
-            const label = useShortDate ? dateShort(p.day) : dateNumeric(p.day);
-            return (
-              <g key={`l-${p.day}`}>
-                <text
-                  x={cx}
-                  y={PAD_TOP + innerH + 16}
-                  textAnchor="middle"
-                  className={isToday ? "fill-ink" : "fill-ink-muted"}
-                  fontSize={N <= 14 ? "11" : "10"}
-                  fontWeight={isToday ? 600 : 400}
-                  fontFamily="system-ui"
-                >
-                  {label}
-                </text>
-                {showWeekday ? (
-                  <text
-                    x={cx}
-                    y={PAD_TOP + innerH + 30}
-                    textAnchor="middle"
-                    className="fill-ink-muted"
-                    fontSize="9"
-                    fontFamily="system-ui"
-                    opacity={0.75}
-                  >
-                    {weekdayNarrow(p.day)}
-                  </text>
-                ) : null}
-              </g>
-            );
-          })}
-        </svg>
-      </div>
-
-      {/* Compact legend — calls out the colour coding so the owner
-          doesn't have to guess what the dark bar means. */}
-      {!isEmpty ? (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-fine text-ink-muted">
-          <LegendSwatch fill="#0066cc" label="azi" />
-          {bestDay && bestDay.day !== todayYmd ? (
-            <LegendSwatch fill="rgba(0,102,204,0.55)" label="cea mai bună zi" />
-          ) : null}
-          <LegendSwatch fill="rgba(0,102,204,0.25)" label="celelalte zile" />
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              aria-hidden
-              className="inline-block w-4 border-t border-dashed border-action/60"
-            />
-            medie
+          <span
+            className="absolute right-0 leading-none"
+            style={{ top: "0%", transform: "translateY(-50%)" }}
+          >
+            {formatBaniCompact(max, currency)}
+          </span>
+          <span
+            className="absolute right-0 leading-none"
+            style={{ top: "50%", transform: "translateY(-50%)" }}
+          >
+            {formatBaniCompact(yMid, currency)}
+          </span>
+          <span
+            className="absolute right-0 leading-none"
+            style={{ top: "100%", transform: "translateY(-50%)" }}
+          >
+            0
           </span>
         </div>
-      ) : null}
 
+        {/* Plot column. min-w-0 lets the flex child shrink below its
+            content's preferred size so bars share width evenly. */}
+        <div className="flex-1 min-w-0">
+          <div
+            className="relative"
+            style={{ height: `${PLOT_HEIGHT_PX}px` }}
+            onMouseLeave={() => setHoverIdx(null)}
+          >
+            {/* Gridlines: midline (light) + baseline (slightly darker). */}
+            <div
+              aria-hidden
+              className="absolute left-0 right-0 border-t border-ink/[0.06]"
+              style={{ top: "50%" }}
+            />
+            <div
+              aria-hidden
+              className="absolute left-0 right-0 border-t border-ink/15"
+              style={{ top: "100%" }}
+            />
+
+            {/* Average line. */}
+            {!isEmpty && avgPerDay > 0 ? (
+              <div
+                aria-hidden
+                className="absolute left-0 right-0 border-t border-dashed border-action/55"
+                style={{
+                  bottom: `calc(${(avgPerDay / max) * 100}% - 1px)`,
+                }}
+              />
+            ) : null}
+
+            {/* Bars row. flex-1 on each button shares the row evenly;
+                the bar inside takes a percentage of that slot so dense
+                ranges still have whitespace between days. */}
+            <div
+              className="absolute inset-0 flex items-end"
+              style={{ gap: `${barGapPx}px` }}
+            >
+              {points.map((p, i) => {
+                const isToday = p.day === todayYmd;
+                const isBest = bestDay !== null && p.day === bestDay.day;
+                const empty = p.revenueBani === 0;
+                const hPct = empty ? 0 : (p.revenueBani / max) * 100;
+
+                const showInlineLabel =
+                  (isToday || isBest) && p.revenueBani > 0;
+
+                return (
+                  <button
+                    type="button"
+                    key={p.day}
+                    onMouseEnter={() => setHoverIdx(i)}
+                    onFocus={() => setHoverIdx(i)}
+                    onBlur={() =>
+                      setHoverIdx((cur) => (cur === i ? null : cur))
+                    }
+                    aria-label={`${dateFull(p.day)}: ${formatBani(p.revenueBani, currency, locale)}, ${p.orderCount} ${p.orderCount === 1 ? "comandă" : "comenzi"}`}
+                    className="flex-1 h-full flex items-end justify-center group focus-visible:outline-none cursor-default relative"
+                  >
+                    {showInlineLabel ? (
+                      <span
+                        className={
+                          "absolute left-1/2 -translate-x-1/2 text-fine tabular-nums whitespace-nowrap leading-none " +
+                          (isToday
+                            ? "text-action font-bold"
+                            : "text-ink-80 font-semibold")
+                        }
+                        style={{
+                          bottom: `calc(${hPct}% + 4px)`,
+                        }}
+                      >
+                        {formatBaniCompact(p.revenueBani, currency)}
+                      </span>
+                    ) : null}
+                    <span
+                      className={
+                        "block rounded-t-sm transition-colors " +
+                        (empty
+                          ? "bg-ink/10"
+                          : isToday
+                            ? "bg-action group-hover:bg-action"
+                            : "bg-action/30 group-hover:bg-action/55")
+                      }
+                      style={{
+                        width: `${barWidthPct}%`,
+                        height: empty
+                          ? "2px"
+                          : `max(${hPct.toFixed(1)}%, 3px)`,
+                      }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Tooltip — anchored just above the hovered bar's top edge
+                (not the top of the plot area), so on short bars it sits
+                inside the chart instead of floating up by the title. */}
+            {hoverIdx !== null
+              ? (() => {
+                  const p = points[hoverIdx];
+                  const leftPct = ((hoverIdx + 0.5) / N) * 100;
+                  const anchorLeft = hoverIdx <= 1;
+                  const anchorRight = hoverIdx >= N - 2;
+                  const xTransform = anchorLeft
+                    ? "translateX(0)"
+                    : anchorRight
+                      ? "translateX(-100%)"
+                      : "translateX(-50%)";
+                  // hPct in % of plot height (0..100). For empty bars
+                  // the value is 0 → tooltip sits at the baseline. The
+                  // inline value labels on today/best are above this,
+                  // so we lift the tooltip a touch extra when they'd
+                  // collide.
+                  const hPct = (p.revenueBani / max) * 100;
+                  const isToday = p.day === todayYmd;
+                  const isBest = bestDay !== null && p.day === bestDay.day;
+                  const hasInlineLabel =
+                    (isToday || isBest) && p.revenueBani > 0;
+                  const gapPx = hasInlineLabel ? 22 : 8;
+                  const tag = (() => {
+                    if (isToday) return " · azi";
+                    if (isBest) return " · cea mai bună zi";
+                    return "";
+                  })();
+                  return (
+                    <div
+                      role="tooltip"
+                      className="pointer-events-none absolute z-10 bg-ink text-canvas text-fine rounded-md px-2.5 py-1.5 whitespace-nowrap shadow-md"
+                      style={{
+                        left: `${leftPct}%`,
+                        bottom: `${hPct}%`,
+                        transform: xTransform,
+                        marginBottom: `${gapPx}px`,
+                      }}
+                    >
+                      <div className="font-semibold">
+                        {dateFull(p.day)}
+                        {tag}
+                      </div>
+                      <div className="tabular-nums opacity-90">
+                        {formatBani(p.revenueBani, currency, locale)} ·{" "}
+                        {p.orderCount}{" "}
+                        {p.orderCount === 1 ? "comandă" : "comenzi"}
+                      </div>
+                    </div>
+                  );
+                })()
+              : null}
+          </div>
+
+          {/* X-axis. Reuses the same flex layout + gap as the bars so
+              ticks line up directly under their columns. */}
+          <div
+            className="flex items-start mt-2"
+            style={{ gap: `${barGapPx}px` }}
+          >
+            {points.map((p, i) => {
+              const isToday = p.day === todayYmd;
+              const show =
+                isToday || i === 0 || i === N - 1 || i % labelEvery === 0;
+              const label = useShortDate
+                ? dateShort(p.day)
+                : dateNumeric(p.day);
+              return (
+                <div
+                  key={`l-${p.day}`}
+                  className="flex-1 min-w-0 text-center leading-tight"
+                >
+                  {show ? (
+                    <>
+                      <div
+                        className={
+                          "text-fine tabular-nums truncate " +
+                          (isToday
+                            ? "text-ink font-semibold"
+                            : "text-ink-muted")
+                        }
+                      >
+                        {label}
+                      </div>
+                      {showWeekday ? (
+                        <div
+                          className="text-ink-muted opacity-75 leading-none mt-0.5"
+                          style={{ fontSize: "9px" }}
+                        >
+                          {weekdayNarrow(p.day)}
+                        </div>
+                      ) : null}
+                    </>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Numerical anchors — answer the questions a glance at the chart
+          can't ("which day was best in this window?", "how many days had
+          sales?"). The chart itself stays sparse on purpose. */}
       {!isEmpty ? (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-divider">
           <Stat label="Cea mai bună zi">
@@ -314,19 +444,6 @@ export function SalesChart({
         </div>
       ) : null}
     </div>
-  );
-}
-
-function LegendSwatch({ fill, label }: { fill: string; label: string }) {
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <span
-        aria-hidden
-        className="inline-block w-2.5 h-2.5 rounded-sm"
-        style={{ backgroundColor: fill }}
-      />
-      {label}
-    </span>
   );
 }
 

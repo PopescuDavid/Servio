@@ -5,7 +5,7 @@
 // state needed.
 
 import Link from "next/link";
-import { RANGE_OPTIONS, type RangeDays } from "@/lib/dashboard/analytics";
+import { RANGE_OPTIONS, type RangeDays } from "@/lib/dashboard/ranges";
 
 const LABELS: Record<RangeDays, string> = {
   7: "7 zile",
